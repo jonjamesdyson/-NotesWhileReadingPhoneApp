@@ -79,6 +79,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.Book
 import com.example.data.model.ReadingStats
+import com.example.ui.components.StarRatingBadge
 import com.example.ui.theme.SophisticatedBackground
 import com.example.ui.theme.SophisticatedCardBorder
 import com.example.ui.theme.SophisticatedGold
@@ -86,6 +87,7 @@ import com.example.ui.theme.SophisticatedGoldContainer
 import com.example.ui.theme.SophisticatedSage
 import com.example.ui.theme.SophisticatedSurface
 import com.example.ui.theme.SophisticatedSurfaceVariant
+import com.example.ui.theme.SophisticatedTerracotta
 import com.example.ui.theme.SophisticatedTextMuted
 import com.example.ui.theme.SophisticatedTextPrimary
 import com.example.ui.viewmodel.NookViewModel
@@ -126,8 +128,8 @@ fun HomeScreen(
     if (showAddManualDialog) {
         AddManualBookDialog(
             onDismiss = { showAddManualDialog = false },
-            onAddBook = { title, author, totalPages, pagesRead, status, coverUrl ->
-                viewModel.addManualBook(title, author, totalPages, pagesRead, status, coverUrl)
+            onAddBook = { title, author, totalPages, pagesRead, status, coverUrl, rating ->
+                viewModel.addManualBook(title, author, totalPages, pagesRead, status, coverUrl, rating)
                 showAddManualDialog = false
             }
         )
@@ -613,42 +615,66 @@ private fun BookShelfCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = book.author,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            color = SophisticatedTextMuted
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = book.author,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.sp,
+                                color = SophisticatedTextMuted
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (book.rating > 0f) {
+                            StarRatingBadge(rating = book.rating)
+                        }
+                    }
                 }
 
                 // Sleek Progress Bar
+                val progressColor = when {
+                    book.isDnf -> SophisticatedTerracotta
+                    book.isFinished -> SophisticatedSage
+                    else -> SophisticatedGold
+                }
                 LinearProgressIndicator(
                     progress = { book.progress },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp)),
-                    color = if (book.isFinished) SophisticatedSage else SophisticatedGold,
+                    color = progressColor,
                     trackColor = SophisticatedBackground,
                     strokeCap = StrokeCap.Round
                 )
             }
 
-            // Percentage or Done indicator
+            // Percentage, Done, or DNF indicator
             Box(
                 modifier = Modifier.padding(end = 4.dp),
                 contentAlignment = Alignment.CenterEnd
             ) {
+                val statusText = when {
+                    book.isDnf -> "DNF"
+                    book.isFinished -> "Done"
+                    else -> "${book.progressPercent}%"
+                }
+                val statusColor = when {
+                    book.isDnf -> SophisticatedTerracotta
+                    book.isFinished -> SophisticatedSage
+                    else -> SophisticatedGold
+                }
                 Text(
-                    text = if (book.isFinished) "Done" else "${book.progressPercent}%",
+                    text = statusText,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Medium,
                         fontSize = 11.sp,
-                        color = if (book.isFinished) SophisticatedSage else SophisticatedGold
+                        color = statusColor
                     )
                 )
             }

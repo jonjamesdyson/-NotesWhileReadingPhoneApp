@@ -32,6 +32,9 @@ interface BookDao {
     @Query("UPDATE books SET pagesRead = :pagesRead, status = :status WHERE id = :bookId")
     suspend fun updateProgress(bookId: Long, pagesRead: Int, status: String)
 
+    @Query("UPDATE books SET rating = :rating WHERE id = :bookId")
+    suspend fun updateRating(bookId: Long, rating: Float)
+
     @Delete
     suspend fun deleteBook(book: Book)
 }

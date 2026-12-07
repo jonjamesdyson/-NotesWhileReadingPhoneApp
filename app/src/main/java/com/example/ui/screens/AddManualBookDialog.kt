@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,25 +67,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.ImageStorageHelper
 import com.example.data.model.Book
+import com.example.ui.components.StarRatingBar
 import com.example.ui.theme.SophisticatedBackground
 import com.example.ui.theme.SophisticatedGold
 import com.example.ui.theme.SophisticatedGoldContainer
 import com.example.ui.theme.SophisticatedOnGoldContainer
 import com.example.ui.theme.SophisticatedOnSageContainer
+import com.example.ui.theme.SophisticatedOnTerracottaContainer
 import com.example.ui.theme.SophisticatedSage
 import com.example.ui.theme.SophisticatedSageContainer
 import com.example.ui.theme.SophisticatedSurface
 import com.example.ui.theme.SophisticatedSurfaceVariant
+import com.example.ui.theme.SophisticatedTerracotta
+import com.example.ui.theme.SophisticatedTerracottaContainer
 import com.example.ui.theme.SophisticatedTextMuted
 import com.example.ui.theme.SophisticatedTextPrimary
-import java.io.File
 
 @Composable
 fun AddManualBookDialog(
     initialTitle: String = "",
     onDismiss: () -> Unit,
-    onAddBook: (title: String, author: String, totalPages: Int, pagesRead: Int, status: String, coverImageUrl: String) -> Unit
+    onAddBook: (title: String, author: String, totalPages: Int, pagesRead: Int, status: String, coverImageUrl: String, rating: Float) -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf(initialTitle) }
@@ -90,6 +97,7 @@ fun AddManualBookDialog(
     var totalPagesText by remember { mutableStateOf("300") }
     var pagesReadText by remember { mutableStateOf("0") }
     var selectedStatus by remember { mutableStateOf(Book.STATUS_CURRENTLY_READING) }
+    var rating by remember { mutableFloatStateOf(0f) }
     var titleError by remember { mutableStateOf(false) }
     var coverImageUrl by remember { mutableStateOf("") }
 
@@ -97,23 +105,14 @@ fun AddManualBookDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                val coversDir = File(context.filesDir, "custom_covers")
-                if (!coversDir.exists()) coversDir.mkdirs()
-                val destFile = File(coversDir, "cover_${System.currentTimeMillis()}.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    destFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                coverImageUrl = destFile.absolutePath
-            } catch (e: Exception) {
-                coverImageUrl = uri.toString()
-            }
+            val savedPath = ImageStorageHelper.saveUriToFolder(context, uri, isCover = true)
+            coverImageUrl = savedPath ?: uri.toString()
         }
     }
 
     val isReading = selectedStatus == Book.STATUS_CURRENTLY_READING
+    val isFinished = selectedStatus == Book.STATUS_FINISHED
+    val isDnf = selectedStatus == Book.STATUS_DNF
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -409,7 +408,7 @@ fun AddManualBookDialog(
                     )
                 }
 
-                // Status selection
+                // Status selection (Reading, Finished, DNF)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "STATUS",
@@ -421,7 +420,9 @@ fun AddManualBookDialog(
                         )
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FilterChip(
@@ -452,18 +453,17 @@ fun AddManualBookDialog(
                                 borderColor = Color.Transparent,
                                 selectedBorderColor = SophisticatedGold.copy(alpha = 0.5f)
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(12.dp)
                         )
 
                         FilterChip(
-                            selected = !isReading,
+                            selected = isFinished,
                             onClick = { selectedStatus = Book.STATUS_FINISHED },
                             label = {
                                 Text(
                                     "Finished",
                                     fontSize = 11.sp,
-                                    color = if (!isReading) SophisticatedOnSageContainer else SophisticatedTextMuted
+                                    color = if (isFinished) SophisticatedOnSageContainer else SophisticatedTextMuted
                                 )
                             },
                             leadingIcon = {
@@ -471,7 +471,7 @@ fun AddManualBookDialog(
                                     Icons.Default.CheckCircle,
                                     contentDescription = null,
                                     modifier = Modifier.size(13.dp),
-                                    tint = if (!isReading) SophisticatedSage else SophisticatedTextMuted
+                                    tint = if (isFinished) SophisticatedSage else SophisticatedTextMuted
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
@@ -480,14 +480,75 @@ fun AddManualBookDialog(
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
-                                selected = !isReading,
+                                selected = isFinished,
                                 borderColor = Color.Transparent,
                                 selectedBorderColor = SophisticatedSage.copy(alpha = 0.5f)
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        FilterChip(
+                            selected = isDnf,
+                            onClick = { selectedStatus = Book.STATUS_DNF },
+                            label = {
+                                Text(
+                                    "DNF",
+                                    fontSize = 11.sp,
+                                    color = if (isDnf) SophisticatedOnTerracottaContainer else SophisticatedTextMuted
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.DoNotDisturbOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (isDnf) SophisticatedTerracotta else SophisticatedTextMuted
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SophisticatedSurfaceVariant,
+                                selectedContainerColor = SophisticatedTerracottaContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isDnf,
+                                borderColor = Color.Transparent,
+                                selectedBorderColor = SophisticatedTerracotta.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
                         )
                     }
+                }
+
+                // Star Rating selection
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "STAR RATING",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = SophisticatedTextMuted,
+                                fontSize = 10.sp
+                            )
+                        )
+                        Text(
+                            text = if (rating > 0f) "${rating.toInt()} / 5 stars" else "Optional",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (rating > 0f) SophisticatedGold else SophisticatedTextMuted,
+                                fontSize = 11.sp
+                            )
+                        )
+                    }
+                    StarRatingBar(
+                        rating = rating,
+                        onRatingChanged = { rating = it },
+                        testTagPrefix = "manual_book_star"
+                    )
                 }
             }
         },
@@ -505,7 +566,7 @@ fun AddManualBookDialog(
                         pagesReadText.toIntOrNull()?.coerceIn(0, total) ?: 0
                     }
                     val finalAuthor = author.trim().ifBlank { "Unknown Author" }
-                    onAddBook(title.trim(), finalAuthor, total, read, selectedStatus, coverImageUrl)
+                    onAddBook(title.trim(), finalAuthor, total, read, selectedStatus, coverImageUrl, rating)
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SophisticatedGold,

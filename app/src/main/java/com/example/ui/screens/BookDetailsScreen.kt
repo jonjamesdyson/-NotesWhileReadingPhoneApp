@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -10,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,13 +22,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,8 +48,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material3.AlertDialog
@@ -63,7 +69,6 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -98,19 +103,26 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.ImageStorageHelper
 import com.example.data.model.Book
 import com.example.data.model.LogEntry
+import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.MarkdownContent
 import com.example.ui.components.MarkdownToolbar
+import com.example.ui.components.StarRatingBadge
+import com.example.ui.components.StarRatingBar
 import com.example.ui.theme.SophisticatedBackground
 import com.example.ui.theme.SophisticatedGold
 import com.example.ui.theme.SophisticatedGoldContainer
 import com.example.ui.theme.SophisticatedOnGoldContainer
 import com.example.ui.theme.SophisticatedOnSageContainer
+import com.example.ui.theme.SophisticatedOnTerracottaContainer
 import com.example.ui.theme.SophisticatedSage
 import com.example.ui.theme.SophisticatedSageContainer
 import com.example.ui.theme.SophisticatedSurface
 import com.example.ui.theme.SophisticatedSurfaceVariant
+import com.example.ui.theme.SophisticatedTerracotta
+import com.example.ui.theme.SophisticatedTerracottaContainer
 import com.example.ui.theme.SophisticatedTextMuted
 import com.example.ui.theme.SophisticatedTextPrimary
 import com.example.ui.viewmodel.NookViewModel
@@ -138,6 +150,28 @@ fun BookDetailsScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var isEntryBoxVisible by remember { mutableStateOf(false) }
     var entryToEdit by remember { mutableStateOf<LogEntry?>(null) }
+    var pendingImagePaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var previewImagePath by remember { mutableStateOf<String?>(null) }
+
+    val noteImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 5)
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            val savedPaths = uris.mapNotNull { uri ->
+                ImageStorageHelper.saveUriToFolder(context, uri, isCover = false)
+            }
+            if (savedPaths.isNotEmpty()) {
+                pendingImagePaths = pendingImagePaths + savedPaths
+            }
+        }
+    }
+
+    if (previewImagePath != null) {
+        FullScreenImageDialog(
+            imagePath = previewImagePath!!,
+            onDismiss = { previewImagePath = null }
+        )
+    }
 
     if (book == null) {
         Scaffold(
@@ -179,14 +213,16 @@ fun BookDetailsScreen(
         EditBookPropertiesDialog(
             book = currentBook,
             onDismiss = { showEditBookDialog = false },
-            onSave = { title, author, totalPages, pagesRead, coverUrl ->
+            onSave = { title, author, totalPages, pagesRead, coverUrl, status, rating ->
                 viewModel.updateBookProperties(
                     book = currentBook,
                     newTitle = title,
                     newAuthor = author,
                     newTotalPages = totalPages,
                     newPagesRead = pagesRead,
-                    newCoverUrl = coverUrl
+                    newCoverUrl = coverUrl,
+                    newStatus = status,
+                    newRating = rating
                 )
                 showEditBookDialog = false
             }
@@ -197,8 +233,8 @@ fun BookDetailsScreen(
         EditLogEntryDialog(
             entry = entryToEdit!!,
             onDismiss = { entryToEdit = null },
-            onSave = { newContent, newType ->
-                viewModel.updateLogEntry(entryToEdit!!, newContent, newType)
+            onSave = { newContent, newType, newImagePaths ->
+                viewModel.updateLogEntry(entryToEdit!!, newContent, newType, newImagePaths)
                 entryToEdit = null
             }
         )
@@ -507,7 +543,11 @@ fun BookDetailsScreen(
                                     )
                                 )
                                 IconButton(
-                                    onClick = { isEntryBoxVisible = false },
+                                    onClick = {
+                                        pendingImagePaths.forEach { ImageStorageHelper.deleteImageIfOwned(context, it) }
+                                        pendingImagePaths = emptyList()
+                                        isEntryBoxVisible = false
+                                    },
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(
@@ -520,17 +560,112 @@ fun BookDetailsScreen(
                             }
                         }
 
+                        if (selectedEntryType == LogEntry.TYPE_REVIEW) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Book Rating",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = SophisticatedTextMuted,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp
+                                    )
+                                )
+                                StarRatingBar(
+                                    rating = currentBook.rating,
+                                    onRatingChanged = { newRating ->
+                                        viewModel.updateBookRating(currentBook, newRating)
+                                    },
+                                    starSize = 22.dp,
+                                    testTagPrefix = "review_composer_star"
+                                )
+                            }
+                        }
+
                         MarkdownToolbar(
                             currentText = newEntryText,
                             onTextChange = { newEntryText = it },
                             modifier = Modifier.fillMaxWidth()
                         )
 
+                        if (pendingImagePaths.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pendingImagePaths.forEach { path ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .border(1.dp, SophisticatedGold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                            .clickable { previewImagePath = path }
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(path)
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = "Pending note image",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(3.dp)
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.72f))
+                                                .clickable {
+                                                    pendingImagePaths = pendingImagePaths - path
+                                                    ImageStorageHelper.deleteImageIfOwned(context, path)
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Remove image",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            IconButton(
+                                onClick = {
+                                    noteImagePickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SophisticatedBackground)
+                                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                    .testTag("btn_attach_note_image")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AddPhotoAlternate,
+                                    contentDescription = "Attach image to note",
+                                    tint = SophisticatedGold,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
                             OutlinedTextField(
                                 value = newEntryText,
                                 onValueChange = { newEntryText = it },
@@ -558,27 +693,34 @@ fun BookDetailsScreen(
                                 )
                             )
 
+                            val canSend = newEntryText.isNotBlank() || pendingImagePaths.isNotEmpty()
                             IconButton(
                                 onClick = {
-                                    if (newEntryText.isNotBlank()) {
-                                        viewModel.addLogEntry(currentBook.id, newEntryText.trim(), selectedEntryType)
+                                    if (canSend) {
+                                        viewModel.addLogEntry(
+                                            bookId = currentBook.id,
+                                            content = newEntryText.trim(),
+                                            type = selectedEntryType,
+                                            imagePaths = pendingImagePaths
+                                        )
                                         newEntryText = ""
+                                        pendingImagePaths = emptyList()
                                         isEntryBoxVisible = false
                                     }
                                 },
-                                enabled = newEntryText.isNotBlank(),
+                                enabled = canSend,
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (newEntryText.isNotBlank()) SophisticatedGold else SophisticatedSurfaceVariant
+                                        if (canSend) SophisticatedGold else SophisticatedSurfaceVariant
                                     )
                                     .testTag("btn_send_log_entry")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
                                     contentDescription = "Add Entry",
-                                    tint = if (newEntryText.isNotBlank()) SophisticatedBackground else SophisticatedTextMuted.copy(alpha = 0.4f),
+                                    tint = if (canSend) SophisticatedBackground else SophisticatedTextMuted.copy(alpha = 0.4f),
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -601,7 +743,7 @@ fun BookDetailsScreen(
                 BookHeroCard(book = currentBook)
             }
 
-            // Progress & Status Tracker Card
+            // Progress, Status & Star Rating Card
             item {
                 ReadingTrackerCard(
                     book = currentBook,
@@ -610,6 +752,9 @@ fun BookDetailsScreen(
                     },
                     onStatusChanged = { newStatus ->
                         viewModel.updateBookStatus(currentBook, newStatus)
+                    },
+                    onRatingChanged = { newRating ->
+                        viewModel.updateBookRating(currentBook, newRating)
                     }
                 )
             }
@@ -750,6 +895,7 @@ fun BookDetailsScreen(
                 items(filteredEntries, key = { it.id }) { entry ->
                     LogEntryCard(
                         entry = entry,
+                        onImageClick = { path -> previewImagePath = path },
                         onCopyClick = {
                             clipboardManager.setText(AnnotatedString(entry.content))
                             Toast.makeText(
@@ -867,6 +1013,25 @@ private fun BookHeroCard(book: Book) {
                             )
                         )
                     }
+                    if (book.rating > 0f) {
+                        StarRatingBadge(rating = book.rating)
+                    }
+                    if (book.isDnf) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = SophisticatedTerracottaContainer,
+                            border = BorderStroke(1.dp, SophisticatedTerracotta.copy(alpha = 0.4f))
+                        ) {
+                            Text(
+                                text = "DNF",
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = SophisticatedTerracotta,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -877,7 +1042,8 @@ private fun BookHeroCard(book: Book) {
 private fun ReadingTrackerCard(
     book: Book,
     onPagesChanged: (Int) -> Unit,
-    onStatusChanged: (String) -> Unit
+    onStatusChanged: (String) -> Unit,
+    onRatingChanged: (Float) -> Unit
 ) {
     var sliderValue by remember(book.pagesRead) {
         mutableFloatStateOf(book.pagesRead.toFloat())
@@ -896,12 +1062,8 @@ private fun ReadingTrackerCard(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Status Switcher / Segmented control
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Status Switcher / Segmented control (Reading, Finished, DNF)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "STATUS",
                     style = MaterialTheme.typography.labelMedium.copy(
@@ -912,9 +1074,15 @@ private fun ReadingTrackerCard(
                     )
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     val isReading = book.status == Book.STATUS_CURRENTLY_READING
                     val isFinished = book.status == Book.STATUS_FINISHED
+                    val isDnf = book.status == Book.STATUS_DNF
 
                     FilterChip(
                         selected = isReading,
@@ -944,7 +1112,8 @@ private fun ReadingTrackerCard(
                             borderColor = Color.Transparent,
                             selectedBorderColor = SophisticatedGold.copy(alpha = 0.5f)
                         ),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("chip_status_reading")
                     )
 
                     FilterChip(
@@ -975,9 +1144,74 @@ private fun ReadingTrackerCard(
                             borderColor = Color.Transparent,
                             selectedBorderColor = SophisticatedSage.copy(alpha = 0.5f)
                         ),
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("chip_status_finished")
+                    )
+
+                    FilterChip(
+                        selected = isDnf,
+                        onClick = { onStatusChanged(Book.STATUS_DNF) },
+                        label = {
+                            Text(
+                                "DNF",
+                                fontSize = 11.sp,
+                                color = if (isDnf) SophisticatedOnTerracottaContainer else SophisticatedTextMuted
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.DoNotDisturbOn,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = if (isDnf) SophisticatedTerracotta else SophisticatedTextMuted
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = SophisticatedSurfaceVariant,
+                            selectedContainerColor = SophisticatedTerracottaContainer
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isDnf,
+                            borderColor = Color.Transparent,
+                            selectedBorderColor = SophisticatedTerracotta.copy(alpha = 0.5f)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("chip_status_dnf")
                     )
                 }
+            }
+
+            // Star Rating Section
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "YOUR RATING",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp,
+                            color = SophisticatedTextMuted,
+                            fontSize = 10.sp
+                        )
+                    )
+                    Text(
+                        text = if (book.rating > 0f) "${book.rating.toInt()} / 5 stars" else "Tap a star to rate",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = if (book.rating > 0f) SophisticatedGold else SophisticatedTextMuted,
+                            fontSize = 11.sp
+                        )
+                    )
+                }
+
+                StarRatingBar(
+                    rating = book.rating,
+                    onRatingChanged = onRatingChanged,
+                    testTagPrefix = "book_details_star"
+                )
             }
 
             // Progress Header
@@ -1005,11 +1239,20 @@ private fun ReadingTrackerCard(
                         )
                     )
                 }
+                val progressLabelColor = when {
+                    book.isDnf -> SophisticatedTerracotta
+                    book.isFinished -> SophisticatedSage
+                    else -> SophisticatedGold
+                }
                 Text(
-                    text = "${((sliderValue / book.totalPages.coerceAtLeast(1).toFloat()) * 100).toInt()}% completed",
+                    text = if (book.isDnf) {
+                        "Stopped at ${((sliderValue / book.totalPages.coerceAtLeast(1).toFloat()) * 100).toInt()}%"
+                    } else {
+                        "${((sliderValue / book.totalPages.coerceAtLeast(1).toFloat()) * 100).toInt()}% completed"
+                    },
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontFamily = FontFamily.Monospace,
-                        color = if (book.isFinished) SophisticatedSage else SophisticatedGold
+                        color = progressLabelColor
                     )
                 )
             }
@@ -1071,6 +1314,7 @@ private fun ReadingTrackerCard(
 @Composable
 private fun LogEntryCard(
     entry: LogEntry,
+    onImageClick: (String) -> Unit,
     onCopyClick: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit
@@ -1090,7 +1334,7 @@ private fun LogEntryCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1199,10 +1443,42 @@ private fun LogEntryCard(
                 }
             }
 
-            MarkdownContent(
-                markdown = entry.content,
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (entry.content.isNotBlank()) {
+                MarkdownContent(
+                    markdown = entry.content,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (entry.imagePaths.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    entry.imagePaths.forEach { path ->
+                        Box(
+                            modifier = Modifier
+                                .size(116.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(SophisticatedSurfaceVariant)
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                .clickable { onImageClick(path) }
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(LocalContext.current)
+                                    .data(path)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Note attached photo",
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1233,7 +1509,16 @@ private fun buildBookExportString(
     }
     sb.appendLine("Title: ${book.title}")
     sb.appendLine("Author: ${book.author}")
-    sb.appendLine("Status: ${if (book.isFinished) "Finished" else "Currently Reading"}")
+    val statusText = when {
+        book.isDnf -> "Did Not Finish (DNF)"
+        book.isFinished -> "Finished"
+        else -> "Currently Reading"
+    }
+    sb.appendLine("Status: $statusText")
+    if (book.rating > 0f) {
+        val ratingDisplay = if (book.rating % 1f == 0f) "${book.rating.toInt()}" else "${book.rating}"
+        sb.appendLine("Rating: $ratingDisplay / 5 stars")
+    }
     sb.appendLine("Progress: ${book.pagesRead} / ${book.totalPages} pages (${((book.pagesRead.toFloat() / book.totalPages.coerceAtLeast(1).toFloat()) * 100).toInt()}%)")
     if (entries.isNotEmpty()) {
         sb.appendLine()
@@ -1242,7 +1527,12 @@ private fun buildBookExportString(
         entries.forEach { e ->
             sb.appendLine()
             sb.appendLine("[${e.type.uppercase()} • ${dateFormat.format(Date(e.timestamp))}]")
-            sb.appendLine(e.content)
+            if (e.content.isNotBlank()) {
+                sb.appendLine(e.content)
+            }
+            if (e.imagePaths.isNotEmpty()) {
+                sb.appendLine("[Attached images: ${e.imagePaths.size}]")
+            }
         }
     }
     return sb.toString().trimEnd()

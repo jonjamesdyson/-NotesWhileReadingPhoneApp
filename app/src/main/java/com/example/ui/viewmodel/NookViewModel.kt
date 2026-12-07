@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -9,6 +11,7 @@ import com.example.data.model.ReadingStats
 import com.example.data.remote.OpenLibraryDoc
 import com.example.data.repository.NookRepository
 import com.example.ui.export.ExportHelper
+import com.example.ui.export.FolderBackupResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,9 +25,11 @@ import kotlinx.coroutines.launch
 
 enum class ShelfSortOption(val displayName: String) {
     ALL("All"),
-    NAME("Name (A-Z)"),
     READING("Reading"),
-    FINISHED("Finished")
+    FINISHED("Finished"),
+    DNF("DNF"),
+    NAME("Name (A-Z)"),
+    TOP_RATED("Top Rated")
 }
 
 sealed interface SearchUiState {
@@ -56,7 +61,7 @@ class NookViewModel(
         _shelfSearchQuery,
         _shelfSortOption
     ) { books, query, sort ->
-        var list = if (query.isBlank()) {
+        val list = if (query.isBlank()) {
             books
         } else {
             val q = query.trim().lowercase()
@@ -67,9 +72,13 @@ class NookViewModel(
 
         when (sort) {
             ShelfSortOption.ALL -> list
-            ShelfSortOption.NAME -> list.sortedBy { it.title.lowercase() }
             ShelfSortOption.READING -> list.filter { it.status == Book.STATUS_CURRENTLY_READING }
             ShelfSortOption.FINISHED -> list.filter { it.isFinished }
+            ShelfSortOption.DNF -> list.filter { it.isDnf }
+            ShelfSortOption.NAME -> list.sortedBy { it.title.lowercase() }
+            ShelfSortOption.TOP_RATED -> list.sortedWith(
+                compareByDescending<Book> { it.rating }.thenBy { it.title.lowercase() }
+            )
         }
     }.stateIn(
         scope = viewModelScope,
@@ -84,6 +93,7 @@ class NookViewModel(
         ReadingStats(
             currentlyReadingCount = books.count { it.status == Book.STATUS_CURRENTLY_READING },
             booksFinishedCount = books.count { it.isFinished },
+            dnfCount = books.count { it.isDnf },
             notesWrittenCount = entriesCount,
             pagesReadSum = books.sumOf { it.pagesRead }
         )
@@ -104,6 +114,13 @@ class NookViewModel(
 
     init {
         seedSampleDataIfEmpty()
+        migrateExistingCovers()
+    }
+
+    private fun migrateExistingCovers() {
+        viewModelScope.launch {
+            repository.migrateExistingImagesToLocalFolder()
+        }
     }
 
     private fun seedSampleDataIfEmpty() {
@@ -118,7 +135,8 @@ class NookViewModel(
                         totalPages = 310,
                         pagesRead = 184,
                         status = Book.STATUS_CURRENTLY_READING,
-                        coverImageUrl = "https://covers.openlibrary.org/b/id/12003527-M.jpg"
+                        coverImageUrl = "https://covers.openlibrary.org/b/id/12003527-M.jpg",
+                        rating = 0f
                     )
                 )
                 repository.insertLogEntry(
@@ -146,7 +164,8 @@ class NookViewModel(
                         totalPages = 432,
                         pagesRead = 432,
                         status = Book.STATUS_FINISHED,
-                        coverImageUrl = "https://covers.openlibrary.org/b/id/8231856-M.jpg"
+                        coverImageUrl = "https://covers.openlibrary.org/b/id/8231856-M.jpg",
+                        rating = 5f
                     )
                 )
                 repository.insertLogEntry(
@@ -199,7 +218,8 @@ class NookViewModel(
                     totalPages = doc.displayPages,
                     pagesRead = 0,
                     status = Book.STATUS_CURRENTLY_READING,
-                    coverImageUrl = doc.coverUrl
+                    coverImageUrl = doc.coverUrl,
+                    rating = 0f
                 )
                 repository.insertBook(newBook)
                 _userMessage.emit("Added \"${newBook.title}\" to your shelf")
@@ -217,12 +237,11 @@ class NookViewModel(
     fun updatePagesRead(book: Book, newPages: Int) {
         viewModelScope.launch {
             val clamped = newPages.coerceIn(0, book.totalPages.coerceAtLeast(1))
-            val newStatus = if (clamped >= book.totalPages && book.totalPages > 0) {
-                Book.STATUS_FINISHED
-            } else if (book.status == Book.STATUS_FINISHED && clamped < book.totalPages) {
-                Book.STATUS_CURRENTLY_READING
-            } else {
-                book.status
+            val newStatus = when {
+                book.status == Book.STATUS_DNF -> Book.STATUS_DNF
+                clamped >= book.totalPages && book.totalPages > 0 -> Book.STATUS_FINISHED
+                book.status == Book.STATUS_FINISHED && clamped < book.totalPages -> Book.STATUS_CURRENTLY_READING
+                else -> book.status
             }
             repository.updateProgress(book.id, clamped, newStatus)
         }
@@ -241,26 +260,50 @@ class NookViewModel(
         }
     }
 
-    fun addLogEntry(bookId: Long, content: String, type: String) {
+    fun updateBookRating(book: Book, newRating: Float) {
+        viewModelScope.launch {
+            val clamped = newRating.coerceIn(0f, 5f)
+            repository.updateRating(book.id, clamped)
+        }
+    }
+
+    fun addLogEntry(
+        bookId: Long,
+        content: String,
+        type: String,
+        imagePaths: List<String> = emptyList()
+    ) {
         val trimmed = content.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank() && imagePaths.isEmpty()) return
         viewModelScope.launch {
             repository.insertLogEntry(
                 LogEntry(
                     bookId = bookId,
                     content = trimmed,
                     type = type,
-                    timestamp = System.currentTimeMillis()
+                    timestamp = System.currentTimeMillis(),
+                    imagePaths = imagePaths
                 )
             )
         }
     }
 
-    fun updateLogEntry(entry: LogEntry, newContent: String, newType: String = entry.type) {
+    fun updateLogEntry(
+        entry: LogEntry,
+        newContent: String,
+        newType: String = entry.type,
+        newImagePaths: List<String> = entry.imagePaths
+    ) {
         val trimmed = newContent.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank() && newImagePaths.isEmpty()) return
         viewModelScope.launch {
-            repository.updateLogEntry(entry.copy(content = trimmed, type = newType))
+            repository.updateLogEntry(
+                entry.copy(
+                    content = trimmed,
+                    type = newType,
+                    imagePaths = newImagePaths
+                )
+            )
             _userMessage.emit("Updated ${if (newType == LogEntry.TYPE_REVIEW) "review" else "note"}")
         }
     }
@@ -277,25 +320,27 @@ class NookViewModel(
         newAuthor: String,
         newTotalPages: Int,
         newPagesRead: Int,
-        newCoverUrl: String
+        newCoverUrl: String,
+        newStatus: String = book.status,
+        newRating: Float = book.rating
     ) {
         viewModelScope.launch {
             val total = newTotalPages.coerceAtLeast(1)
             val read = newPagesRead.coerceIn(0, total)
-            val newStatus = if (read >= total && total > 0) {
-                Book.STATUS_FINISHED
-            } else if (book.status == Book.STATUS_FINISHED && read < total) {
-                Book.STATUS_CURRENTLY_READING
-            } else {
-                book.status
+            val resolvedStatus = when {
+                newStatus == Book.STATUS_DNF -> Book.STATUS_DNF
+                read >= total && total > 0 -> Book.STATUS_FINISHED
+                newStatus == Book.STATUS_FINISHED && read < total -> Book.STATUS_CURRENTLY_READING
+                else -> newStatus
             }
             val updated = book.copy(
                 title = newTitle.trim().ifBlank { book.title },
                 author = newAuthor.trim().ifBlank { book.author },
                 totalPages = total,
                 pagesRead = read,
-                status = newStatus,
-                coverImageUrl = newCoverUrl
+                status = resolvedStatus,
+                coverImageUrl = newCoverUrl,
+                rating = newRating.coerceIn(0f, 5f)
             )
             repository.updateBook(updated)
             _userMessage.emit("Updated \"${updated.title}\"")
@@ -325,6 +370,7 @@ class NookViewModel(
         pagesRead: Int,
         status: String,
         coverImageUrl: String = "",
+        rating: Float = 0f,
         onAdded: (() -> Unit)? = null
     ) {
         viewModelScope.launch {
@@ -336,7 +382,8 @@ class NookViewModel(
                     totalPages = totalPages,
                     pagesRead = pagesRead,
                     status = status,
-                    coverImageUrl = coverImageUrl
+                    coverImageUrl = coverImageUrl,
+                    rating = rating.coerceIn(0f, 5f)
                 )
                 repository.insertBook(newBook)
                 _userMessage.emit("Added \"${newBook.title}\" to your shelf")
@@ -356,18 +403,95 @@ class NookViewModel(
         }
     }
 
-    fun importBackupJson(jsonString: String) {
+    fun backupAllToDownloads(context: Context, onComplete: (FolderBackupResult) -> Unit) {
+        viewModelScope.launch {
+            val payload = repository.prepareFolderBackupPayload(context)
+            val books = repository.getAllBooksOnce()
+            val entries = repository.getAllEntriesOnce()
+            val result = ExportHelper.backupAllToDownloads(
+                context = context,
+                books = books,
+                entries = entries,
+                preparedPayload = payload
+            )
+            if (result.success) {
+                _userMessage.emit("Backup saved to ${result.folderDisplayPath} (${result.imagesCount} images)")
+            } else {
+                _userMessage.emit(result.errorMessage ?: "Backup failed.")
+            }
+            onComplete(result)
+        }
+    }
+
+    fun backupAllToFolder(context: Context, parentTreeUri: Uri, onComplete: (FolderBackupResult) -> Unit) {
+        viewModelScope.launch {
+            val payload = repository.prepareFolderBackupPayload(context)
+            val books = repository.getAllBooksOnce()
+            val entries = repository.getAllEntriesOnce()
+            val result = ExportHelper.backupAllToTreeUri(
+                context = context,
+                parentTreeUri = parentTreeUri,
+                books = books,
+                entries = entries,
+                preparedPayload = payload
+            )
+            if (result.success) {
+                _userMessage.emit("Backup saved in folder \"${result.folderDisplayPath}\" (${result.imagesCount} images)")
+            } else {
+                _userMessage.emit(result.errorMessage ?: "Folder backup failed.")
+            }
+            onComplete(result)
+        }
+    }
+
+    fun importBackupFolder(context: Context, treeUri: Uri, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                val folderRead = ExportHelper.readBackupFromTreeUri(context, treeUri)
+                val jsonContent = folderRead.jsonContent
+                if (jsonContent == null) {
+                    _userMessage.emit(folderRead.errorMessage ?: "Unable to read backup folder.")
+                    onComplete()
+                    return@launch
+                }
+                val parsed = ExportHelper.parseBackupJson(jsonContent)
+                if (parsed.isEmpty()) {
+                    _userMessage.emit("No valid books or notes found in the backup folder.")
+                    onComplete()
+                    return@launch
+                }
+                val (booksCount, entriesCount) = repository.importBackup(
+                    parsedBooks = parsed,
+                    context = context,
+                    backupImageUris = folderRead.imageUrisByName
+                )
+                _userMessage.emit("Restored $booksCount new books and $entriesCount notes/reviews with images!")
+            } catch (e: Exception) {
+                _userMessage.emit("Folder import failed: ${e.localizedMessage ?: "Invalid backup format"}")
+            } finally {
+                onComplete()
+            }
+        }
+    }
+
+    fun importBackupJson(jsonString: String, context: Context? = null, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
             try {
                 val parsed = ExportHelper.parseBackupJson(jsonString)
                 if (parsed.isEmpty()) {
                     _userMessage.emit("No valid books or notes found in the backup.")
+                    onComplete()
                     return@launch
                 }
-                val (booksCount, entriesCount) = repository.importBackup(parsed)
+                val (booksCount, entriesCount) = repository.importBackup(
+                    parsedBooks = parsed,
+                    context = context
+                )
                 _userMessage.emit("Imported $booksCount books and $entriesCount notes/reviews successfully!")
             } catch (e: Exception) {
                 _userMessage.emit("Import failed: ${e.localizedMessage ?: "Invalid JSON format"}")
+            } finally {
+                onComplete()
             }
         }
     }

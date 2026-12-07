@@ -27,7 +27,8 @@ class MainActivity : ComponentActivity() {
     val repository = NookRepository(
       bookDao = database.bookDao(),
       logEntryDao = database.logEntryDao(),
-      openLibraryApi = NetworkModule.openLibraryApi
+      openLibraryApi = NetworkModule.openLibraryApi,
+      appContext = applicationContext
     )
     NookViewModelFactory(repository)
   }

@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,17 +25,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -42,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,20 +65,29 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.local.ImageStorageHelper
 import com.example.data.model.Book
+import com.example.ui.components.StarRatingBar
 import com.example.ui.theme.SophisticatedBackground
 import com.example.ui.theme.SophisticatedGold
+import com.example.ui.theme.SophisticatedGoldContainer
+import com.example.ui.theme.SophisticatedOnGoldContainer
+import com.example.ui.theme.SophisticatedOnSageContainer
+import com.example.ui.theme.SophisticatedOnTerracottaContainer
+import com.example.ui.theme.SophisticatedSage
+import com.example.ui.theme.SophisticatedSageContainer
 import com.example.ui.theme.SophisticatedSurface
 import com.example.ui.theme.SophisticatedSurfaceVariant
+import com.example.ui.theme.SophisticatedTerracotta
+import com.example.ui.theme.SophisticatedTerracottaContainer
 import com.example.ui.theme.SophisticatedTextMuted
 import com.example.ui.theme.SophisticatedTextPrimary
-import java.io.File
 
 @Composable
 fun EditBookPropertiesDialog(
     book: Book,
     onDismiss: () -> Unit,
-    onSave: (title: String, author: String, totalPages: Int, pagesRead: Int, coverUrl: String) -> Unit
+    onSave: (title: String, author: String, totalPages: Int, pagesRead: Int, coverUrl: String, status: String, rating: Float) -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf(book.title) }
@@ -81,25 +95,16 @@ fun EditBookPropertiesDialog(
     var totalPagesText by remember { mutableStateOf(book.totalPages.toString()) }
     var pagesReadText by remember { mutableStateOf(book.pagesRead.toString()) }
     var coverImageUrl by remember { mutableStateOf(book.coverImageUrl) }
+    var selectedStatus by remember { mutableStateOf(book.status) }
+    var rating by remember { mutableFloatStateOf(book.rating) }
     var titleError by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            try {
-                val coversDir = File(context.filesDir, "custom_covers")
-                if (!coversDir.exists()) coversDir.mkdirs()
-                val destFile = File(coversDir, "cover_${System.currentTimeMillis()}.jpg")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    destFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                coverImageUrl = destFile.absolutePath
-            } catch (e: Exception) {
-                coverImageUrl = uri.toString()
-            }
+            val savedPath = ImageStorageHelper.saveUriToFolder(context, uri, isCover = true)
+            coverImageUrl = savedPath ?: uri.toString()
         }
     }
 
@@ -364,6 +369,153 @@ fun EditBookPropertiesDialog(
                         )
                     )
                 }
+
+                // Status Selector (Reading, Finished, DNF)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "STATUS",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            color = SophisticatedTextMuted
+                        )
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val isReading = selectedStatus == Book.STATUS_CURRENTLY_READING
+                        val isFinished = selectedStatus == Book.STATUS_FINISHED
+                        val isDnf = selectedStatus == Book.STATUS_DNF
+
+                        FilterChip(
+                            selected = isReading,
+                            onClick = { selectedStatus = Book.STATUS_CURRENTLY_READING },
+                            label = {
+                                Text(
+                                    "Reading",
+                                    fontSize = 11.sp,
+                                    color = if (isReading) SophisticatedOnGoldContainer else SophisticatedTextMuted
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.MenuBook,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (isReading) SophisticatedGold else SophisticatedTextMuted
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SophisticatedSurfaceVariant,
+                                selectedContainerColor = SophisticatedGoldContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isReading,
+                                borderColor = Color.Transparent,
+                                selectedBorderColor = SophisticatedGold.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        FilterChip(
+                            selected = isFinished,
+                            onClick = { selectedStatus = Book.STATUS_FINISHED },
+                            label = {
+                                Text(
+                                    "Finished",
+                                    fontSize = 11.sp,
+                                    color = if (isFinished) SophisticatedOnSageContainer else SophisticatedTextMuted
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (isFinished) SophisticatedSage else SophisticatedTextMuted
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SophisticatedSurfaceVariant,
+                                selectedContainerColor = SophisticatedSageContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isFinished,
+                                borderColor = Color.Transparent,
+                                selectedBorderColor = SophisticatedSage.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+
+                        FilterChip(
+                            selected = isDnf,
+                            onClick = { selectedStatus = Book.STATUS_DNF },
+                            label = {
+                                Text(
+                                    "DNF",
+                                    fontSize = 11.sp,
+                                    color = if (isDnf) SophisticatedOnTerracottaContainer else SophisticatedTextMuted
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Outlined.DoNotDisturbOn,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = if (isDnf) SophisticatedTerracotta else SophisticatedTextMuted
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = SophisticatedSurfaceVariant,
+                                selectedContainerColor = SophisticatedTerracottaContainer
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = isDnf,
+                                borderColor = Color.Transparent,
+                                selectedBorderColor = SophisticatedTerracotta.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                    }
+                }
+
+                // Star Rating Selector
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "STAR RATING",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.sp,
+                                color = SophisticatedTextMuted
+                            )
+                        )
+                        Text(
+                            text = if (rating > 0f) "${rating.toInt()} / 5 stars" else "Unrated",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = if (rating > 0f) SophisticatedGold else SophisticatedTextMuted,
+                                fontSize = 11.sp
+                            )
+                        )
+                    }
+                    StarRatingBar(
+                        rating = rating,
+                        onRatingChanged = { rating = it },
+                        testTagPrefix = "edit_book_star"
+                    )
+                }
             }
         },
         confirmButton = {
@@ -374,9 +526,13 @@ fun EditBookPropertiesDialog(
                         return@Button
                     }
                     val total = totalPagesText.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                    val read = pagesReadText.toIntOrNull()?.coerceIn(0, total) ?: 0
+                    val read = if (selectedStatus == Book.STATUS_FINISHED) {
+                        total
+                    } else {
+                        pagesReadText.toIntOrNull()?.coerceIn(0, total) ?: 0
+                    }
                     val finalAuthor = author.trim().ifBlank { "Unknown Author" }
-                    onSave(title.trim(), finalAuthor, total, read, coverImageUrl)
+                    onSave(title.trim(), finalAuthor, total, read, coverImageUrl, selectedStatus, rating)
                 },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = SophisticatedGold,

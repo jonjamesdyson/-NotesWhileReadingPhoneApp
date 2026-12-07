@@ -99,8 +99,8 @@ fun SearchScreen(
         AddManualBookDialog(
             initialTitle = query.takeIf { it.isNotBlank() } ?: "",
             onDismiss = { showAddManualDialog = false },
-            onAddBook = { title, author, totalPages, pagesRead, status, coverUrl ->
-                viewModel.addManualBook(title, author, totalPages, pagesRead, status, coverUrl) {
+            onAddBook = { title, author, totalPages, pagesRead, status, coverUrl, rating ->
+                viewModel.addManualBook(title, author, totalPages, pagesRead, status, coverUrl, rating) {
                     onNavigateBack()
                 }
                 showAddManualDialog = false

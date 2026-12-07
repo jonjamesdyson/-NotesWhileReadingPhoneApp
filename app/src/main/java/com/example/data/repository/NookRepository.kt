@@ -1,11 +1,17 @@
 package com.example.data.repository
 
+import android.content.Context
+import android.net.Uri
 import com.example.data.local.BookDao
+import com.example.data.local.ImageStorageHelper
 import com.example.data.local.LogEntryDao
 import com.example.data.model.Book
 import com.example.data.model.LogEntry
 import com.example.data.remote.OpenLibraryApi
 import com.example.data.remote.OpenLibraryDoc
+import com.example.ui.export.ExportHelper
+import com.example.ui.export.FolderBackupPayload
+import com.example.ui.export.ParsedBackupBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -13,7 +19,8 @@ import kotlinx.coroutines.withContext
 class NookRepository(
     private val bookDao: BookDao,
     private val logEntryDao: LogEntryDao,
-    private val openLibraryApi: OpenLibraryApi
+    private val openLibraryApi: OpenLibraryApi,
+    private val appContext: Context? = null
 ) {
     val allBooks: Flow<List<Book>> = bookDao.getAllBooks()
 
@@ -36,19 +43,46 @@ class NookRepository(
     }
 
     suspend fun insertBook(book: Book): Long = withContext(Dispatchers.IO) {
-        bookDao.insertBook(book)
+        val resolvedBook = if (appContext != null && book.coverImageUrl.isNotBlank()) {
+            val savedPath = ImageStorageHelper.resolveOrMigrateImage(appContext, book.coverImageUrl, isCover = true)
+            book.copy(coverImageUrl = savedPath)
+        } else {
+            book
+        }
+        bookDao.insertBook(resolvedBook)
     }
 
     suspend fun updateBook(book: Book) = withContext(Dispatchers.IO) {
-        bookDao.updateBook(book)
+        val resolvedBook = if (appContext != null && book.coverImageUrl.isNotBlank()) {
+            val savedPath = ImageStorageHelper.resolveOrMigrateImage(appContext, book.coverImageUrl, isCover = true)
+            book.copy(coverImageUrl = savedPath)
+        } else {
+            book
+        }
+        bookDao.updateBook(resolvedBook)
     }
 
     suspend fun updateProgress(bookId: Long, pagesRead: Int, status: String) = withContext(Dispatchers.IO) {
         bookDao.updateProgress(bookId, pagesRead, status)
     }
 
+    suspend fun updateRating(bookId: Long, rating: Float) = withContext(Dispatchers.IO) {
+        bookDao.updateRating(bookId, rating)
+    }
+
     suspend fun deleteBook(book: Book) = withContext(Dispatchers.IO) {
+        val entries = logEntryDao.getAllEntriesOnce().filter { it.bookId == book.id }
         bookDao.deleteBook(book)
+        if (appContext != null) {
+            if (book.coverImageUrl.isNotBlank()) {
+                ImageStorageHelper.deleteImageIfOwned(appContext, book.coverImageUrl)
+            }
+            entries.forEach { entry ->
+                entry.imagePaths.forEach { path ->
+                    ImageStorageHelper.deleteImageIfOwned(appContext, path)
+                }
+            }
+        }
     }
 
     suspend fun insertLogEntry(entry: LogEntry): Long = withContext(Dispatchers.IO) {
@@ -61,25 +95,85 @@ class NookRepository(
 
     suspend fun deleteLogEntry(entry: LogEntry) = withContext(Dispatchers.IO) {
         logEntryDao.deleteEntry(entry)
+        if (appContext != null) {
+            entry.imagePaths.forEach { path ->
+                ImageStorageHelper.deleteImageIfOwned(appContext, path)
+            }
+        }
     }
 
-    suspend fun importBackup(parsedBooks: List<com.example.ui.export.ParsedBackupBook>): Pair<Int, Int> = withContext(Dispatchers.IO) {
+    suspend fun migrateExistingImagesToLocalFolder() = withContext(Dispatchers.IO) {
+        val ctx = appContext ?: return@withContext
+        val books = bookDao.getAllBooksOnce()
+        for (book in books) {
+            if (book.coverImageUrl.isNotBlank() && !ImageStorageHelper.isInsideNookImagesDir(ctx, book.coverImageUrl)) {
+                val resolved = ImageStorageHelper.resolveOrMigrateImage(ctx, book.coverImageUrl, isCover = true)
+                if (resolved != book.coverImageUrl) {
+                    bookDao.updateBook(book.copy(coverImageUrl = resolved))
+                }
+            }
+        }
+    }
+
+    suspend fun prepareFolderBackupPayload(context: Context): FolderBackupPayload = withContext(Dispatchers.IO) {
+        val books = bookDao.getAllBooksOnce()
+        val entries = logEntryDao.getAllEntriesOnce()
+        val payload = ExportHelper.prepareFolderBackupPayload(context, books, entries)
+        payload.updatedBooks.forEach { bookDao.updateBook(it) }
+        payload.updatedEntries.forEach { logEntryDao.updateEntry(it) }
+        payload
+    }
+
+    suspend fun importBackup(
+        parsedBooks: List<ParsedBackupBook>,
+        context: Context? = appContext,
+        backupImageUris: Map<String, Uri> = emptyMap()
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        val resolvedBooks = if (context != null) {
+            ExportHelper.resolveImportedBackupImages(context, parsedBooks, backupImageUris)
+        } else {
+            parsedBooks
+        }
+
         var booksImported = 0
         var entriesImported = 0
 
         val existingBooks = bookDao.getAllBooksOnce()
+        val existingEntries = logEntryDao.getAllEntriesOnce()
 
-        for (item in parsedBooks) {
+        for (item in resolvedBooks) {
             val incomingBook = item.book
             val matchedBook = existingBooks.find { existing ->
                 (existing.openLibraryId.isNotBlank() && existing.openLibraryId == incomingBook.openLibraryId) ||
-                (existing.title.equals(incomingBook.title, ignoreCase = true) && existing.author.equals(incomingBook.author, ignoreCase = true))
+                    (existing.title.equals(incomingBook.title, ignoreCase = true) && existing.author.equals(incomingBook.author, ignoreCase = true))
             }
 
             val targetBookId = if (matchedBook != null) {
+                val mergedStatus = when {
+                    matchedBook.status == Book.STATUS_FINISHED || incomingBook.status == Book.STATUS_FINISHED -> Book.STATUS_FINISHED
+                    incomingBook.status == Book.STATUS_DNF -> Book.STATUS_DNF
+                    else -> matchedBook.status
+                }
+                val mergedRating = if (matchedBook.rating <= 0f && incomingBook.rating > 0f) {
+                    incomingBook.rating
+                } else {
+                    matchedBook.rating
+                }
+                val mergedCover = if (matchedBook.coverImageUrl.isBlank() && incomingBook.coverImageUrl.isNotBlank()) {
+                    incomingBook.coverImageUrl
+                } else if (context != null && incomingBook.coverImageUrl.isNotBlank() &&
+                    !ImageStorageHelper.isInsideNookImagesDir(context, matchedBook.coverImageUrl)
+                ) {
+                    incomingBook.coverImageUrl
+                } else {
+                    matchedBook.coverImageUrl
+                }
+
                 val updatedBook = matchedBook.copy(
                     pagesRead = maxOf(matchedBook.pagesRead, incomingBook.pagesRead),
-                    status = if (incomingBook.status == Book.STATUS_FINISHED) Book.STATUS_FINISHED else matchedBook.status
+                    status = mergedStatus,
+                    rating = mergedRating,
+                    coverImageUrl = mergedCover
                 )
                 bookDao.updateBook(updatedBook)
                 matchedBook.id
@@ -89,14 +183,22 @@ class NookRepository(
                 newId
             }
 
+            val existingForBook = existingEntries.filter { it.bookId == targetBookId }
             for (entry in item.entries) {
-                logEntryDao.insertEntry(
-                    entry.copy(
-                        id = 0,
-                        bookId = targetBookId
+                val alreadyExists = existingForBook.any { existing ->
+                    existing.timestamp == entry.timestamp &&
+                        existing.type == entry.type &&
+                        existing.content == entry.content
+                }
+                if (!alreadyExists) {
+                    logEntryDao.insertEntry(
+                        entry.copy(
+                            id = 0,
+                            bookId = targetBookId
+                        )
                     )
-                )
-                entriesImported++
+                    entriesImported++
+                }
             }
         }
 
