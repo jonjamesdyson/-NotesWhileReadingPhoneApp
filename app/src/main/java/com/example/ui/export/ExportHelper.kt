@@ -307,7 +307,7 @@ object ExportHelper {
                 candidate = "${prefix}_${base}_$counter.$ext"
             }
             usedFileNames.add(candidate)
-            val relativePath = "images/$candidate"
+            val relativePath = candidate
             imageAssets.add(
                 BackupImageAsset(
                     sourceFile = file,
@@ -424,8 +424,9 @@ object ExportHelper {
     }
 
     /**
-     * Writes the complete backup (nook_backup.json + images/ folder) into a new
-     * timestamped subfolder (nook_YYYY-MM-DD_HH-mm-ss) inside the user-selected SAF directory.
+     * Writes the complete backup (nook_backup.json + all cover and note images)
+     * directly inside a new timestamped subfolder (nook_YYYY-MM-DD_HH-mm-ss)
+     * inside the user-selected SAF directory.
      */
     suspend fun backupAllToTreeUri(
         context: Context,
@@ -442,7 +443,7 @@ object ExportHelper {
             val parentDocId = DocumentsContract.getTreeDocumentId(parentTreeUri)
             val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(parentTreeUri, parentDocId)
 
-            val backupFolderUri = DocumentsContract.createDocument(
+            val createdFolderUri = DocumentsContract.createDocument(
                 resolver,
                 parentDocUri,
                 DocumentsContract.Document.MIME_TYPE_DIR,
@@ -451,6 +452,14 @@ object ExportHelper {
                 success = false,
                 errorMessage = "Could not create backup folder in selected directory."
             )
+
+            // Ensure child creations use a tree-scoped URI rooted at parentTreeUri
+            val backupFolderUri = try {
+                val createdDocId = DocumentsContract.getDocumentId(createdFolderUri)
+                DocumentsContract.buildDocumentUriUsingTree(parentTreeUri, createdDocId)
+            } catch (_: Exception) {
+                createdFolderUri
+            }
 
             val jsonFileUri = DocumentsContract.createDocument(
                 resolver,
@@ -471,31 +480,21 @@ object ExportHelper {
             )
 
             var imagesCopied = 0
-            if (payload.imageAssets.isNotEmpty()) {
-                val imagesDirUri = DocumentsContract.createDocument(
+            for (asset in payload.imageAssets) {
+                val imgDocUri = DocumentsContract.createDocument(
                     resolver,
                     backupFolderUri,
-                    DocumentsContract.Document.MIME_TYPE_DIR,
-                    "images"
+                    asset.mimeType,
+                    asset.fileName
                 )
-                if (imagesDirUri != null) {
-                    for (asset in payload.imageAssets) {
-                        val imgDocUri = DocumentsContract.createDocument(
-                            resolver,
-                            imagesDirUri,
-                            asset.mimeType,
-                            asset.fileName
-                        )
-                        if (imgDocUri != null) {
-                            resolver.openOutputStream(imgDocUri)?.use { os ->
-                                asset.sourceFile.inputStream().use { input ->
-                                    input.copyTo(os)
-                                }
-                                os.flush()
-                            }
-                            imagesCopied++
+                if (imgDocUri != null) {
+                    resolver.openOutputStream(imgDocUri)?.use { os ->
+                        asset.sourceFile.inputStream().use { input ->
+                            input.copyTo(os)
                         }
+                        os.flush()
                     }
+                    imagesCopied++
                 }
             }
 
@@ -517,7 +516,8 @@ object ExportHelper {
 
     /**
      * One-tap backup on Android 10+ (API 29+) saving directly to
-     * Downloads/nook_YYYY-MM-DD_HH-mm-ss/ using MediaStore.Downloads (zero permissions).
+     * Downloads/nook_YYYY-MM-DD_HH-mm-ss/ using MediaStore.Downloads (zero permissions),
+     * placing both nook_backup.json and all image files inside that subfolder.
      */
     suspend fun backupAllToDownloads(
         context: Context,
@@ -535,12 +535,12 @@ object ExportHelper {
             val payload = preparedPayload ?: prepareFolderBackupPayload(context, books, entries)
             val resolver = context.contentResolver
             val folderName = generateBackupFolderName()
-            val baseRelativePath = "${Environment.DIRECTORY_DOWNLOADS}/$folderName"
+            val subfolderRelativePath = "${Environment.DIRECTORY_DOWNLOADS}/$folderName"
 
             val jsonValues = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, "nook_backup.json")
                 put(MediaStore.Downloads.MIME_TYPE, "application/json")
-                put(MediaStore.Downloads.RELATIVE_PATH, baseRelativePath)
+                put(MediaStore.Downloads.RELATIVE_PATH, subfolderRelativePath)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val jsonUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, jsonValues)
@@ -558,12 +558,11 @@ object ExportHelper {
             resolver.update(jsonUri, jsonValues, null, null)
 
             var imagesCopied = 0
-            val imagesRelativePath = "$baseRelativePath/images"
             for (asset in payload.imageAssets) {
                 val imgValues = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, asset.fileName)
                     put(MediaStore.Downloads.MIME_TYPE, asset.mimeType)
-                    put(MediaStore.Downloads.RELATIVE_PATH, imagesRelativePath)
+                    put(MediaStore.Downloads.RELATIVE_PATH, subfolderRelativePath)
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val imgUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, imgValues)
@@ -598,7 +597,7 @@ object ExportHelper {
     }
 
     /**
-     * Reads a Nook backup folder selected via OpenDocumentTree (nook_backup.json + images/).
+     * Reads a Nook backup folder selected via OpenDocumentTree (nook_backup.json + images).
      */
     suspend fun readBackupFromTreeUri(
         context: Context,

@@ -149,7 +149,7 @@ class NookFeatureTests {
     }
 
     @Test
-    fun `prepareFolderBackupPayload collects cover and note images into images folder`() = runTest {
+    fun `prepareFolderBackupPayload collects cover and note images directly into backup folder`() = runTest {
         val dataUri = createValidPngBase64DataUri()
         val coverPath = ImageStorageHelper.saveBase64ToFolder(context, dataUri, isCover = true)!!
         val notePath = ImageStorageHelper.saveBase64ToFolder(context, dataUri, isCover = false)!!
@@ -175,12 +175,12 @@ class NookFeatureTests {
 
         val payload = ExportHelper.prepareFolderBackupPayload(context, listOf(book), listOf(entry))
         assertEquals(2, payload.imageAssets.size)
-        assertTrue(payload.imageAssets.all { it.relativePath.startsWith("images/") && it.sourceFile.exists() })
+        assertTrue(payload.imageAssets.all { !it.relativePath.contains("/") && it.sourceFile.exists() })
 
         val reparsed = ExportHelper.parseBackupJson(payload.jsonContent)
         assertEquals(1, reparsed.size)
         assertEquals(5f, reparsed[0].book.rating, 0.01f)
-        assertTrue(reparsed[0].book.coverImageUrl.startsWith("images/"))
-        assertTrue(reparsed[0].entries[0].imagePaths[0].startsWith("images/"))
+        assertTrue(reparsed[0].book.coverImageUrl.startsWith("cover_7_"))
+        assertTrue(reparsed[0].entries[0].imagePaths[0].startsWith("note_9_0_"))
     }
 }
