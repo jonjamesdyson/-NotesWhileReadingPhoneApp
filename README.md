@@ -1,45 +1,33 @@
-# Nook 📖
+# Nook — Notes While Reading
 
-**Nook** is a mobile application designed to help you organize/manage notes while reading and track your reading progress.
+A personal reading tracker, note-taking journal, and digital bookshelf built for mobile reading sessions. Keep track of what you read, capture notes and reviews alongside attached PDFs and page snapshots, and back up your library locally.
 
-> 🤖 **Note:** This application was generated using **Google AI Studio** and is automatically built and published directly from this repository.
+![Nook — Notes While Reading Showcase](assets/nook-showcase.png)
 
----
+## Features
 
-## 📥 How to Install Nook on Your Android Device
+### Reading Dashboard & Shelf
+- **Reading Stats Overview:** At-a-glance counters for **Reading**, **Finished**, **Notes**, and total **Pages** read across your library.
+- **Filter & Search:** Filter your shelf by **All**, **Reading**, **Finished**, or **DNF** (Did Not Finish), sort alphabetically (**Name (A-Z)**), or search directly across your books.
+- **Quick Book Cards:** View book covers, authors, star ratings, completion status, and reading progress bars at a glance.
 
-If you have never installed an app outside of the Google Play Store before, follow these simple steps to download and run Nook on your Android phone.
+### Search Open Library & Manual Book Entry
+- **Book Search:** Search for books and authors (including quick-tap filter chips) and add titles straight to your shelf with cover art, publication year, and page counts.
+- **Custom Books:** Manually add books that aren't found in search by entering a title, author, total pages, pages read, reading status (**Reading**, **Finished**, **DNF**), optional star rating, and a custom cover image from your device.
 
-### Step 1: Download the App
-1. Open this repository on your Android phone's web browser.
-2. Scroll to the **Releases** section on the right side of the page (or scroll down on mobile) and tap on **Latest App Build**.
-3. Under **Assets**, tap **`Nook.apk`** to start downloading the file.
+### Progress Tracking, Ratings & Book Details
+- **Status & Star Ratings:** Switch a book's status between **Reading**, **Finished**, and **DNF**, and rate books out of 5 stars.
+- **Page Progress Controls:** Update your current page count with a progress bar or quick-adjust buttons (`-10`, `-1`, `+1`, `+10`) with live completion percentages.
+- **Notes & Reviews Feed:** Filter entries by **All Entries**, **Notes**, or **Reviews**, record final verdicts or reading notes, attach PDFs (such as `PDF.pdf`), and view attached image pages/snapshots.
 
----
+### Backup & Restore
+- **Full Timestamped Backups:** Back up your entire library—including book covers, note images, PDFs, star ratings, and markdown logs—into a `nook_<date_time>` folder in **Downloads** or any chosen folder.
+- **Restore & JSON Tools:** Restore from an existing `nook_<date_time>` backup folder, import or export `.json` files (converting legacy JSON images to local files during import), share a JSON backup, or send a readable text summary of your shelf and reading stats via email.
 
-### Step 2: Enable "Install Unknown Apps" Settings
+## Installation (Built APK from GitHub)
 
-Because Nook is downloaded directly from GitHub rather than the Google Play Store, Android marks it as coming from an "untrusted developer" or "unknown source." You will need to allow your device to install it.
-
-1. Open your phone's **Settings** app.
-2. Go to **Apps** (or **Apps & Notifications**).
-3. Tap **Special app access** (or search for *"Install unknown apps"* in the settings search bar).
-4. Tap **Install unknown apps**.
-5. Select the app you used to download the file (e.g., **Chrome**, **Firefox**, or **My Files** / **File Manager**).
-6. Toggle on **Allow from this source**.
-
-> 💡 *Tip: On newer Android versions, if you simply tap the downloaded `Nook.apk` file, your phone will automatically display a security prompt with a direct button to **Settings** where you can enable this permission instantly.*
-
----
-
-### Step 3: Install and Run Nook
-1. Open your phone's **Downloads** folder or tap the completed download notification.
-2. Tap **`Nook.apk`**.
-3. Tap **Install** when prompted.
-4. Once the installation is finished, tap **Open** or launch **Nook** directly from your home screen or app drawer!
-
----
-
-## ⚙️ How It Works (For Developers)
-
-This repository hosts native Android Kotlin code. Every time updates are committed to the code repository, a automated **GitHub Action** workflow automatically compiles the source code using Gradle, signs the package, and publishes the ready-to-install `Nook.apk` straight to the Releases section.
+1. Open the repository on GitHub: [`jonjamesdyson/-NotesWhileReadingPhoneApp`](https://github.com/jonjamesdyson/-NotesWhileReadingPhoneApp).
+2. Go to the **Releases** section (on the right sidebar) and download the latest `.apk` file to your Android device.
+3. On your Android phone, open the downloaded `.apk` file from your browser or **Files** app.
+4. If prompted by Android security settings, allow installation from that source (e.g., **Install unknown apps** for your browser or file manager), then confirm **Install**.
+5. Open **Nook** once installation completes. *(Exact Android menu labels and release asset filenames depend on your build configuration and Android version.)*
