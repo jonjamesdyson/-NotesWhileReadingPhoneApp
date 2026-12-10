@@ -271,10 +271,11 @@ class NookViewModel(
         bookId: Long,
         content: String,
         type: String,
-        imagePaths: List<String> = emptyList()
+        imagePaths: List<String> = emptyList(),
+        pdfPaths: List<String> = emptyList()
     ) {
         val trimmed = content.trim()
-        if (trimmed.isBlank() && imagePaths.isEmpty()) return
+        if (trimmed.isBlank() && imagePaths.isEmpty() && pdfPaths.isEmpty()) return
         viewModelScope.launch {
             repository.insertLogEntry(
                 LogEntry(
@@ -282,7 +283,8 @@ class NookViewModel(
                     content = trimmed,
                     type = type,
                     timestamp = System.currentTimeMillis(),
-                    imagePaths = imagePaths
+                    imagePaths = imagePaths,
+                    pdfPaths = pdfPaths
                 )
             )
         }
@@ -292,16 +294,18 @@ class NookViewModel(
         entry: LogEntry,
         newContent: String,
         newType: String = entry.type,
-        newImagePaths: List<String> = entry.imagePaths
+        newImagePaths: List<String> = entry.imagePaths,
+        newPdfPaths: List<String> = entry.pdfPaths
     ) {
         val trimmed = newContent.trim()
-        if (trimmed.isBlank() && newImagePaths.isEmpty()) return
+        if (trimmed.isBlank() && newImagePaths.isEmpty() && newPdfPaths.isEmpty()) return
         viewModelScope.launch {
             repository.updateLogEntry(
                 entry.copy(
                     content = trimmed,
                     type = newType,
-                    imagePaths = newImagePaths
+                    imagePaths = newImagePaths,
+                    pdfPaths = newPdfPaths
                 )
             )
             _userMessage.emit("Updated ${if (newType == LogEntry.TYPE_REVIEW) "review" else "note"}")
@@ -415,7 +419,12 @@ class NookViewModel(
                 preparedPayload = payload
             )
             if (result.success) {
-                _userMessage.emit("Backup saved to ${result.folderDisplayPath} (${result.imagesCount} images)")
+                val summary = if (result.pdfsCount > 0) {
+                    "${result.imagesCount} images, ${result.pdfsCount} PDFs"
+                } else {
+                    "${result.imagesCount} images"
+                }
+                _userMessage.emit("Backup saved to ${result.folderDisplayPath} ($summary)")
             } else {
                 _userMessage.emit(result.errorMessage ?: "Backup failed.")
             }
@@ -436,7 +445,12 @@ class NookViewModel(
                 preparedPayload = payload
             )
             if (result.success) {
-                _userMessage.emit("Backup saved in folder \"${result.folderDisplayPath}\" (${result.imagesCount} images)")
+                val summary = if (result.pdfsCount > 0) {
+                    "${result.imagesCount} images, ${result.pdfsCount} PDFs"
+                } else {
+                    "${result.imagesCount} images"
+                }
+                _userMessage.emit("Backup saved in folder \"${result.folderDisplayPath}\" ($summary)")
             } else {
                 _userMessage.emit(result.errorMessage ?: "Folder backup failed.")
             }
@@ -465,7 +479,7 @@ class NookViewModel(
                     context = context,
                     backupImageUris = folderRead.imageUrisByName
                 )
-                _userMessage.emit("Restored $booksCount new books and $entriesCount notes/reviews with images!")
+                _userMessage.emit("Restored $booksCount new books and $entriesCount notes/reviews!")
             } catch (e: Exception) {
                 _userMessage.emit("Folder import failed: ${e.localizedMessage ?: "Invalid backup format"}")
             } finally {

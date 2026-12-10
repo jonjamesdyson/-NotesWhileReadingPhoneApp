@@ -176,7 +176,7 @@ fun BackupDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Back up your entire library, book covers, note images, star ratings, and markdown logs into a timestamped nook folder, or restore from previous backups.",
+                    text = "Back up your entire library, book covers, note images, PDFs, star ratings, and markdown logs into a timestamped nook folder, or restore from previous backups.",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = SophisticatedTextMuted,
                         fontSize = 12.sp
@@ -209,7 +209,7 @@ fun BackupDialog(
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     BackupOptionCard(
                         title = "Backup All to Downloads",
-                        description = "Saves everything + images into Downloads/nook_<date_time>",
+                        description = "Saves everything, images & PDFs into Downloads/nook_<date_time>",
                         icon = Icons.Outlined.FolderZip,
                         iconTint = SophisticatedGold,
                         testTag = "btn_backup_all_downloads",
@@ -239,10 +239,10 @@ fun BackupDialog(
                     }
                 )
 
-                // Option 3: Import Backup Folder (restores JSON + images/)
+                // Option 3: Import Backup Folder (restores JSON + images + PDFs)
                 BackupOptionCard(
                     title = "Restore Backup Folder",
-                    description = "Select a nook_<date_time> folder to restore books & images",
+                    description = "Select a nook_<date_time> folder to restore books, images & PDFs",
                     icon = Icons.Outlined.FolderOpen,
                     iconTint = SophisticatedSage,
                     testTag = "btn_import_backup_folder",

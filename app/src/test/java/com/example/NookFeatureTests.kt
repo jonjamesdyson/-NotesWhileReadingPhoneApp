@@ -183,4 +183,64 @@ class NookFeatureTests {
         assertTrue(reparsed[0].book.coverImageUrl.startsWith("cover_7_"))
         assertTrue(reparsed[0].entries[0].imagePaths[0].startsWith("note_9_0_"))
     }
+
+    @Test
+    fun `log entry persists pdfPaths and backup payload includes and restores PDFs`() = runTest {
+        val samplePdfBytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF".toByteArray(Charsets.UTF_8)
+        val savedPdfPath = com.example.data.local.PdfStorageHelper.saveBytesToFolder(
+            context = context,
+            bytes = samplePdfBytes,
+            preferredFileName = "ReadingNotes.pdf"
+        )!!
+        assertTrue(File(savedPdfPath).exists())
+        assertTrue(com.example.data.local.PdfStorageHelper.isInsideNookPdfsDir(context, savedPdfPath))
+        assertEquals("ReadingNotes.pdf", com.example.data.local.PdfStorageHelper.getDisplayName(savedPdfPath))
+
+        val bookId = db.bookDao().insertBook(
+            Book(
+                openLibraryId = "custom_pdf_book",
+                title = "The Odyssey",
+                author = "Homer",
+                totalPages = 400
+            )
+        )
+        val entry = LogEntry(
+            bookId = bookId,
+            content = "Study guide attached",
+            type = LogEntry.TYPE_NOTE,
+            pdfPaths = listOf(savedPdfPath)
+        )
+        val entryId = db.logEntryDao().insertEntry(entry)
+
+        val storedEntries = db.logEntryDao().getAllEntriesOnce()
+        assertEquals(1, storedEntries.size)
+        assertEquals(listOf(savedPdfPath), storedEntries.first().pdfPaths)
+
+        val book = db.bookDao().getBookByIdOnce(bookId)!!
+        val payload = ExportHelper.prepareFolderBackupPayload(
+            context = context,
+            books = listOf(book),
+            entries = listOf(storedEntries.first().copy(id = entryId))
+        )
+        assertEquals(1, payload.imageAssets.size)
+        val pdfAsset = payload.imageAssets.first()
+        assertTrue(pdfAsset.isPdf)
+        assertEquals("application/pdf", pdfAsset.mimeType)
+        assertTrue(pdfAsset.fileName.startsWith("pdf_${entryId}_0_"))
+
+        // Simulate restore from a backup folder URI map pointing to the exported PDF file
+        val parsedBackup = ExportHelper.parseBackupJson(payload.jsonContent)
+        assertEquals(1, parsedBackup.size)
+        assertEquals(listOf(pdfAsset.fileName), parsedBackup[0].entries[0].pdfPaths)
+
+        val restored = ExportHelper.resolveImportedBackupImages(
+            context = context,
+            parsedBooks = parsedBackup,
+            backupImageUris = mapOf(pdfAsset.fileName to android.net.Uri.fromFile(pdfAsset.sourceFile))
+        )
+        val restoredPdfPath = restored[0].entries[0].pdfPaths.first()
+        assertTrue(File(restoredPdfPath).exists())
+        assertTrue(com.example.data.local.PdfStorageHelper.isInsideNookPdfsDir(context, restoredPdfPath))
+        assertEquals("ReadingNotes.pdf", com.example.data.local.PdfStorageHelper.getDisplayName(restoredPdfPath))
+    }
 }

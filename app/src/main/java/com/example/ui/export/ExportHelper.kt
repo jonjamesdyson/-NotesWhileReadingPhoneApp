@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.data.local.ImageStorageHelper
+import com.example.data.local.PdfStorageHelper
 import com.example.data.model.Book
 import com.example.data.model.LogEntry
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +40,8 @@ data class BackupImageAsset(
     val sourceFile: File,
     val relativePath: String,
     val fileName: String,
-    val mimeType: String
+    val mimeType: String,
+    val isPdf: Boolean = false
 )
 
 data class FolderBackupPayload(
@@ -55,6 +57,7 @@ data class FolderBackupResult(
     val booksCount: Int = 0,
     val entriesCount: Int = 0,
     val imagesCount: Int = 0,
+    val pdfsCount: Int = 0,
     val errorMessage: String? = null
 )
 
@@ -79,11 +82,12 @@ object ExportHelper {
         books: List<Book>,
         entries: List<LogEntry>,
         coverOverrideByBookId: Map<Long, String> = emptyMap(),
-        entryImagesOverrideById: Map<Long, List<String>> = emptyMap()
+        entryImagesOverrideById: Map<Long, List<String>> = emptyMap(),
+        entryPdfsOverrideById: Map<Long, List<String>> = emptyMap()
     ): String {
         val root = JSONObject()
         root.put("app", "Nook")
-        root.put("version", 2)
+        root.put("version", 3)
         root.put("exportTimestamp", System.currentTimeMillis())
         root.put("booksCount", books.size)
         root.put("entriesCount", entries.size)
@@ -117,6 +121,11 @@ object ExportHelper {
                 val imagesArray = JSONArray()
                 imgList.forEach { path -> imagesArray.put(path) }
                 entryObj.put("imagePaths", imagesArray)
+
+                val pdfList = entryPdfsOverrideById[entry.id] ?: entry.pdfPaths
+                val pdfsArray = JSONArray()
+                pdfList.forEach { path -> pdfsArray.put(path) }
+                entryObj.put("pdfPaths", pdfsArray)
 
                 entriesArray.put(entryObj)
             }
@@ -202,7 +211,19 @@ object ExportHelper {
                         parsedImages.add(singleImg)
                     }
 
-                    if (content.isNotBlank() || parsedImages.isNotEmpty()) {
+                    val parsedPdfs = mutableListOf<String>()
+                    extractImageReferences(eObj, "pdfPaths", parsedPdfs)
+                    extractImageReferences(eObj, "pdfs", parsedPdfs)
+                    val singlePdf = listOf(
+                        eObj.optString("pdf", ""),
+                        eObj.optString("pdfUrl", ""),
+                        eObj.optString("pdfBase64", "")
+                    ).firstOrNull { it.isNotBlank() }
+                    if (!singlePdf.isNullOrBlank() && !parsedPdfs.contains(singlePdf)) {
+                        parsedPdfs.add(singlePdf)
+                    }
+
+                    if (content.isNotBlank() || parsedImages.isNotEmpty() || parsedPdfs.isNotEmpty()) {
                         entriesList.add(
                             LogEntry(
                                 id = 0,
@@ -210,7 +231,8 @@ object ExportHelper {
                                 content = content,
                                 type = type,
                                 timestamp = timestamp,
-                                imagePaths = parsedImages
+                                imagePaths = parsedImages,
+                                pdfPaths = parsedPdfs
                             )
                         )
                     }
@@ -271,20 +293,31 @@ object ExportHelper {
         }
 
         for (entry in entries) {
-            if (entry.imagePaths.isNotEmpty()) {
-                var changed = false
-                val migratedPaths = entry.imagePaths.map { path ->
+            var changed = false
+            val migratedImages = if (entry.imagePaths.isNotEmpty()) {
+                entry.imagePaths.map { path ->
                     val resolved = ImageStorageHelper.resolveOrMigrateImage(context, path, isCover = false)
                     if (resolved != path) changed = true
                     resolved
                 }
-                if (changed) {
-                    val updated = entry.copy(imagePaths = migratedPaths)
-                    updatedEntries.add(updated)
-                    resolvedEntries.add(updated)
-                } else {
-                    resolvedEntries.add(entry)
+            } else {
+                entry.imagePaths
+            }
+
+            val migratedPdfs = if (entry.pdfPaths.isNotEmpty()) {
+                entry.pdfPaths.map { path ->
+                    val resolved = PdfStorageHelper.resolveOrMigratePdf(context, path)
+                    if (resolved != path) changed = true
+                    resolved
                 }
+            } else {
+                entry.pdfPaths
+            }
+
+            if (changed) {
+                val updated = entry.copy(imagePaths = migratedImages, pdfPaths = migratedPdfs)
+                updatedEntries.add(updated)
+                resolvedEntries.add(updated)
             } else {
                 resolvedEntries.add(entry)
             }
@@ -294,11 +327,17 @@ object ExportHelper {
         val usedFileNames = mutableSetOf<String>()
         val coverOverrideByBookId = mutableMapOf<Long, String>()
         val entryImagesOverrideById = mutableMapOf<Long, List<String>>()
+        val entryPdfsOverrideById = mutableMapOf<Long, List<String>>()
 
-        fun registerAsset(file: File, prefix: String): String {
+        fun registerAsset(
+            file: File,
+            prefix: String,
+            mimeType: String,
+            isPdf: Boolean
+        ): String {
             var candidate = "${prefix}_${file.name}"
             if (usedFileNames.contains(candidate)) {
-                val ext = file.extension.ifBlank { "jpg" }
+                val ext = file.extension.ifBlank { if (isPdf) "pdf" else "jpg" }
                 val base = file.nameWithoutExtension
                 var counter = 1
                 while (usedFileNames.contains("${prefix}_${base}_$counter.$ext")) {
@@ -313,7 +352,8 @@ object ExportHelper {
                     sourceFile = file,
                     relativePath = relativePath,
                     fileName = candidate,
-                    mimeType = ImageStorageHelper.inferMimeTypeFromFileName(candidate)
+                    mimeType = mimeType,
+                    isPdf = isPdf
                 )
             )
             return relativePath
@@ -323,7 +363,8 @@ object ExportHelper {
             if (book.coverImageUrl.isNotBlank()) {
                 val file = File(book.coverImageUrl)
                 if (file.exists() && file.isFile) {
-                    coverOverrideByBookId[book.id] = registerAsset(file, "cover_${book.id}")
+                    val mime = ImageStorageHelper.inferMimeTypeFromFileName(file.name)
+                    coverOverrideByBookId[book.id] = registerAsset(file, "cover_${book.id}", mime, isPdf = false)
                 }
             }
         }
@@ -333,12 +374,24 @@ object ExportHelper {
                 val overrides = entry.imagePaths.mapIndexed { idx, path ->
                     val file = File(path)
                     if (file.exists() && file.isFile) {
-                        registerAsset(file, "note_${entry.id}_$idx")
+                        val mime = ImageStorageHelper.inferMimeTypeFromFileName(file.name)
+                        registerAsset(file, "note_${entry.id}_$idx", mime, isPdf = false)
                     } else {
                         path
                     }
                 }
                 entryImagesOverrideById[entry.id] = overrides
+            }
+            if (entry.pdfPaths.isNotEmpty()) {
+                val pdfOverrides = entry.pdfPaths.mapIndexed { idx, path ->
+                    val file = File(path)
+                    if (file.exists() && file.isFile) {
+                        registerAsset(file, "pdf_${entry.id}_$idx", "application/pdf", isPdf = true)
+                    } else {
+                        path
+                    }
+                }
+                entryPdfsOverrideById[entry.id] = pdfOverrides
             }
         }
 
@@ -346,7 +399,8 @@ object ExportHelper {
             books = resolvedBooks,
             entries = resolvedEntries,
             coverOverrideByBookId = coverOverrideByBookId,
-            entryImagesOverrideById = entryImagesOverrideById
+            entryImagesOverrideById = entryImagesOverrideById,
+            entryPdfsOverrideById = entryPdfsOverrideById
         )
 
         FolderBackupPayload(
@@ -358,9 +412,9 @@ object ExportHelper {
     }
 
     /**
-     * Resolves imported image references from either a backup folder's images/ directory
-     * or legacy JSON formats (URLs, data:image/base64, content:// URIs, old paths),
-     * saving every image as an actual file inside filesDir/nook_images/.
+     * Resolves imported image and PDF references from either a backup folder
+     * or legacy JSON formats (URLs, data URIs/base64, content:// URIs, old paths),
+     * saving every file into filesDir/nook_images/ or filesDir/nook_pdfs/.
      */
     suspend fun resolveImportedBackupImages(
         context: Context,
@@ -376,10 +430,10 @@ object ExportHelper {
             )
 
             val resolvedEntries = item.entries.map { entry ->
-                if (entry.imagePaths.isEmpty()) {
-                    entry
+                val resolvedImagePaths = if (entry.imagePaths.isEmpty()) {
+                    emptyList()
                 } else {
-                    val resolvedPaths = entry.imagePaths.mapNotNull { rawImg ->
+                    entry.imagePaths.mapNotNull { rawImg ->
                         val resolved = resolveSingleImportedImage(
                             context = context,
                             rawRef = rawImg,
@@ -388,8 +442,20 @@ object ExportHelper {
                         )
                         resolved.takeIf { it.isNotBlank() }
                     }
-                    entry.copy(imagePaths = resolvedPaths)
                 }
+                val resolvedPdfPaths = if (entry.pdfPaths.isEmpty()) {
+                    emptyList()
+                } else {
+                    entry.pdfPaths.mapNotNull { rawPdf ->
+                        val resolved = resolveSingleImportedPdf(
+                            context = context,
+                            rawRef = rawPdf,
+                            backupFileUris = backupImageUris
+                        )
+                        resolved.takeIf { it.isNotBlank() }
+                    }
+                }
+                entry.copy(imagePaths = resolvedImagePaths, pdfPaths = resolvedPdfPaths)
             }
 
             item.copy(
@@ -421,6 +487,34 @@ object ExportHelper {
         }
 
         return ImageStorageHelper.resolveOrMigrateImage(context, trimmed, isCover = isCover)
+    }
+
+    private suspend fun resolveSingleImportedPdf(
+        context: Context,
+        rawRef: String,
+        backupFileUris: Map<String, Uri>
+    ): String {
+        val trimmed = rawRef.trim()
+        if (trimmed.isBlank()) return ""
+
+        if (backupFileUris.isNotEmpty()) {
+            val fileNameOnly = trimmed.substringAfterLast('/').substringAfterLast('\\')
+            val matchedUri = backupFileUris[trimmed]
+                ?: backupFileUris["pdfs/$fileNameOnly"]
+                ?: backupFileUris[fileNameOnly]
+            if (matchedUri != null) {
+                val displayName = if (fileNameOnly.contains("__")) {
+                    fileNameOnly.substringAfterLast("__")
+                } else {
+                    fileNameOnly
+                }
+                PdfStorageHelper.saveUriToFolder(context, matchedUri, preferredName = displayName)?.let {
+                    return it
+                }
+            }
+        }
+
+        return PdfStorageHelper.resolveOrMigratePdf(context, trimmed)
     }
 
     /**
@@ -480,21 +574,22 @@ object ExportHelper {
             )
 
             var imagesCopied = 0
+            var pdfsCopied = 0
             for (asset in payload.imageAssets) {
-                val imgDocUri = DocumentsContract.createDocument(
+                val docUri = DocumentsContract.createDocument(
                     resolver,
                     backupFolderUri,
                     asset.mimeType,
                     asset.fileName
                 )
-                if (imgDocUri != null) {
-                    resolver.openOutputStream(imgDocUri)?.use { os ->
+                if (docUri != null) {
+                    resolver.openOutputStream(docUri)?.use { os ->
                         asset.sourceFile.inputStream().use { input ->
                             input.copyTo(os)
                         }
                         os.flush()
                     }
-                    imagesCopied++
+                    if (asset.isPdf) pdfsCopied++ else imagesCopied++
                 }
             }
 
@@ -503,7 +598,8 @@ object ExportHelper {
                 folderDisplayPath = folderName,
                 booksCount = books.size,
                 entriesCount = entries.size,
-                imagesCount = imagesCopied
+                imagesCount = imagesCopied,
+                pdfsCount = pdfsCopied
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -517,7 +613,7 @@ object ExportHelper {
     /**
      * One-tap backup on Android 10+ (API 29+) saving directly to
      * Downloads/nook_YYYY-MM-DD_HH-mm-ss/ using MediaStore.Downloads (zero permissions),
-     * placing both nook_backup.json and all image files inside that subfolder.
+     * placing nook_backup.json, all image files, and all PDF attachments inside that subfolder.
      */
     suspend fun backupAllToDownloads(
         context: Context,
@@ -558,25 +654,26 @@ object ExportHelper {
             resolver.update(jsonUri, jsonValues, null, null)
 
             var imagesCopied = 0
+            var pdfsCopied = 0
             for (asset in payload.imageAssets) {
-                val imgValues = ContentValues().apply {
+                val assetValues = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, asset.fileName)
                     put(MediaStore.Downloads.MIME_TYPE, asset.mimeType)
                     put(MediaStore.Downloads.RELATIVE_PATH, subfolderRelativePath)
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
-                val imgUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, imgValues)
-                if (imgUri != null) {
-                    resolver.openOutputStream(imgUri)?.use { os ->
+                val assetUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, assetValues)
+                if (assetUri != null) {
+                    resolver.openOutputStream(assetUri)?.use { os ->
                         asset.sourceFile.inputStream().use { input ->
                             input.copyTo(os)
                         }
                         os.flush()
                     }
-                    imgValues.clear()
-                    imgValues.put(MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(imgUri, imgValues, null, null)
-                    imagesCopied++
+                    assetValues.clear()
+                    assetValues.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(assetUri, assetValues, null, null)
+                    if (asset.isPdf) pdfsCopied++ else imagesCopied++
                 }
             }
 
@@ -585,7 +682,8 @@ object ExportHelper {
                 folderDisplayPath = "Downloads/$folderName",
                 booksCount = books.size,
                 entriesCount = entries.size,
-                imagesCount = imagesCopied
+                imagesCount = imagesCopied,
+                pdfsCount = pdfsCopied
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -597,24 +695,23 @@ object ExportHelper {
     }
 
     /**
-     * Reads a Nook backup folder selected via OpenDocumentTree (nook_backup.json + images).
+     * Reads a Nook backup folder selected via OpenDocumentTree (nook_backup.json + images + PDFs).
      */
     suspend fun readBackupFromTreeUri(
         context: Context,
         treeUri: Uri
     ): FolderBackupReadResult = withContext(Dispatchers.IO) {
         try {
-            val resolver = context.contentResolver
             val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
             val children = queryDocumentChildren(context, treeUri, rootDocId)
 
-            var jsonUri: Uri? = children.firstOrNull {
+            val jsonUri: Uri? = children.firstOrNull {
                 it.name.equals("nook_backup.json", ignoreCase = true)
             }?.uri ?: children.firstOrNull {
                 !it.isDirectory && it.name.endsWith(".json", ignoreCase = true)
             }?.uri
 
-            val imageMap = mutableMapOf<String, Uri>()
+            val attachmentMap = mutableMapOf<String, Uri>()
 
             val imagesDir = children.firstOrNull {
                 it.isDirectory && it.name.equals("images", ignoreCase = true)
@@ -623,17 +720,34 @@ object ExportHelper {
                 val imageChildren = queryDocumentChildren(context, treeUri, imagesDir.docId)
                 for (img in imageChildren) {
                     if (!img.isDirectory) {
-                        imageMap[img.name] = img.uri
-                        imageMap["images/${img.name}"] = img.uri
+                        attachmentMap[img.name] = img.uri
+                        attachmentMap["images/${img.name}"] = img.uri
                     }
                 }
             }
 
-            // Also collect any loose image files in the selected root folder
+            val pdfsDir = children.firstOrNull {
+                it.isDirectory && it.name.equals("pdfs", ignoreCase = true)
+            }
+            if (pdfsDir != null) {
+                val pdfChildren = queryDocumentChildren(context, treeUri, pdfsDir.docId)
+                for (pdf in pdfChildren) {
+                    if (!pdf.isDirectory) {
+                        attachmentMap[pdf.name] = pdf.uri
+                        attachmentMap["pdfs/${pdf.name}"] = pdf.uri
+                    }
+                }
+            }
+
+            // Collect all image and PDF files placed directly in the backup folder
             for (child in children) {
-                if (!child.isDirectory && isImageFileName(child.name)) {
-                    imageMap.putIfAbsent(child.name, child.uri)
-                    imageMap.putIfAbsent("images/${child.name}", child.uri)
+                if (!child.isDirectory && (isImageFileName(child.name) || isPdfFileName(child.name))) {
+                    attachmentMap.putIfAbsent(child.name, child.uri)
+                    if (isImageFileName(child.name)) {
+                        attachmentMap.putIfAbsent("images/${child.name}", child.uri)
+                    } else {
+                        attachmentMap.putIfAbsent("pdfs/${child.name}", child.uri)
+                    }
                 }
             }
 
@@ -652,7 +766,7 @@ object ExportHelper {
 
             FolderBackupReadResult(
                 jsonContent = jsonContent,
-                imageUrisByName = imageMap
+                imageUrisByName = attachmentMap
             )
         } catch (e: Exception) {
             e.printStackTrace()
@@ -701,6 +815,10 @@ object ExportHelper {
     private fun isImageFileName(name: String): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase()
         return ext in setOf("jpg", "jpeg", "png", "webp", "gif")
+    }
+
+    private fun isPdfFileName(name: String): Boolean {
+        return name.substringAfterLast('.', "").lowercase() == "pdf"
     }
 
     /**
@@ -811,6 +929,9 @@ object ExportHelper {
                     }
                     if (entry.imagePaths.isNotEmpty()) {
                         sb.appendLine("    [Attached images: ${entry.imagePaths.size}]")
+                    }
+                    if (entry.pdfPaths.isNotEmpty()) {
+                        sb.appendLine("    [Attached PDFs: ${entry.pdfPaths.size}]")
                     }
                 }
             } else {

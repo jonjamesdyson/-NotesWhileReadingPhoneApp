@@ -24,7 +24,8 @@ data class LogEntry(
     val content: String,
     val type: String = TYPE_NOTE,
     val timestamp: Long = System.currentTimeMillis(),
-    val imagePaths: List<String> = emptyList()
+    val imagePaths: List<String> = emptyList(),
+    val pdfPaths: List<String> = emptyList()
 ) {
     companion object {
         const val TYPE_NOTE = "Note"

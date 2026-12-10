@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.data.local.BookDao
 import com.example.data.local.ImageStorageHelper
 import com.example.data.local.LogEntryDao
+import com.example.data.local.PdfStorageHelper
 import com.example.data.model.Book
 import com.example.data.model.LogEntry
 import com.example.data.remote.OpenLibraryApi
@@ -81,6 +82,9 @@ class NookRepository(
                 entry.imagePaths.forEach { path ->
                     ImageStorageHelper.deleteImageIfOwned(appContext, path)
                 }
+                entry.pdfPaths.forEach { path ->
+                    PdfStorageHelper.deletePdfIfOwned(appContext, path)
+                }
             }
         }
     }
@@ -98,6 +102,9 @@ class NookRepository(
         if (appContext != null) {
             entry.imagePaths.forEach { path ->
                 ImageStorageHelper.deleteImageIfOwned(appContext, path)
+            }
+            entry.pdfPaths.forEach { path ->
+                PdfStorageHelper.deletePdfIfOwned(appContext, path)
             }
         }
     }
@@ -185,12 +192,12 @@ class NookRepository(
 
             val existingForBook = existingEntries.filter { it.bookId == targetBookId }
             for (entry in item.entries) {
-                val alreadyExists = existingForBook.any { existing ->
+                val matchingExisting = existingForBook.find { existing ->
                     existing.timestamp == entry.timestamp &&
                         existing.type == entry.type &&
                         existing.content == entry.content
                 }
-                if (!alreadyExists) {
+                if (matchingExisting == null) {
                     logEntryDao.insertEntry(
                         entry.copy(
                             id = 0,
@@ -198,6 +205,26 @@ class NookRepository(
                         )
                     )
                     entriesImported++
+                } else {
+                    val missingImages = entry.imagePaths.filter { img ->
+                        matchingExisting.imagePaths.none { it == img }
+                    }
+                    val missingPdfs = entry.pdfPaths.filter { pdf ->
+                        matchingExisting.pdfPaths.none { it == pdf }
+                    }
+                    val needsImagesRestore = matchingExisting.imagePaths.isEmpty() && entry.imagePaths.isNotEmpty()
+                    val needsPdfsRestore = matchingExisting.pdfPaths.isEmpty() && entry.pdfPaths.isNotEmpty()
+                    if (needsImagesRestore || needsPdfsRestore ||
+                        (missingImages.isNotEmpty() && matchingExisting.imagePaths.size < entry.imagePaths.size) ||
+                        (missingPdfs.isNotEmpty() && matchingExisting.pdfPaths.size < entry.pdfPaths.size)
+                    ) {
+                        logEntryDao.updateEntry(
+                            matchingExisting.copy(
+                                imagePaths = if (needsImagesRestore) entry.imagePaths else matchingExisting.imagePaths,
+                                pdfPaths = if (needsPdfsRestore) entry.pdfPaths else matchingExisting.pdfPaths
+                            )
+                        )
+                    }
                 }
             }
         }

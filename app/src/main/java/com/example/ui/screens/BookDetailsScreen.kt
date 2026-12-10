@@ -49,10 +49,12 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -104,11 +106,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.ImageStorageHelper
+import com.example.data.local.PdfStorageHelper
 import com.example.data.model.Book
 import com.example.data.model.LogEntry
 import com.example.ui.components.FullScreenImageDialog
 import com.example.ui.components.MarkdownContent
-import com.example.ui.components.MarkdownToolbar
 import com.example.ui.components.StarRatingBadge
 import com.example.ui.components.StarRatingBar
 import com.example.ui.theme.SophisticatedBackground
@@ -151,6 +153,8 @@ fun BookDetailsScreen(
     var isEntryBoxVisible by remember { mutableStateOf(false) }
     var entryToEdit by remember { mutableStateOf<LogEntry?>(null) }
     var pendingImagePaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingPdfPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showAttachMenu by remember { mutableStateOf(false) }
     var previewImagePath by remember { mutableStateOf<String?>(null) }
 
     val noteImagePickerLauncher = rememberLauncherForActivityResult(
@@ -162,6 +166,21 @@ fun BookDetailsScreen(
             }
             if (savedPaths.isNotEmpty()) {
                 pendingImagePaths = pendingImagePaths + savedPaths
+            }
+        }
+    }
+
+    val notePdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            val savedPaths = uris.mapNotNull { uri ->
+                PdfStorageHelper.saveUriToFolder(context, uri)
+            }
+            if (savedPaths.isNotEmpty()) {
+                pendingPdfPaths = pendingPdfPaths + savedPaths
+            } else {
+                Toast.makeText(context, "Could not attach selected PDF", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -233,8 +252,14 @@ fun BookDetailsScreen(
         EditLogEntryDialog(
             entry = entryToEdit!!,
             onDismiss = { entryToEdit = null },
-            onSave = { newContent, newType, newImagePaths ->
-                viewModel.updateLogEntry(entryToEdit!!, newContent, newType, newImagePaths)
+            onSave = { newContent, newType, newImagePaths, newPdfPaths ->
+                viewModel.updateLogEntry(
+                    entry = entryToEdit!!,
+                    newContent = newContent,
+                    newType = newType,
+                    newImagePaths = newImagePaths,
+                    newPdfPaths = newPdfPaths
+                )
                 entryToEdit = null
             }
         )
@@ -531,32 +556,23 @@ fun BookDetailsScreen(
                                 )
                             }
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            IconButton(
+                                onClick = {
+                                    pendingImagePaths.forEach { ImageStorageHelper.deleteImageIfOwned(context, it) }
+                                    pendingPdfPaths.forEach { PdfStorageHelper.deletePdfIfOwned(context, it) }
+                                    pendingImagePaths = emptyList()
+                                    pendingPdfPaths = emptyList()
+                                    showAttachMenu = false
+                                    isEntryBoxVisible = false
+                                },
+                                modifier = Modifier.size(28.dp)
                             ) {
-                                Text(
-                                    text = if (selectedEntryType == LogEntry.TYPE_NOTE) "Cozy observation" else "Thoughts & critique",
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = SophisticatedTextMuted,
-                                        fontSize = 11.sp
-                                    )
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close input box",
+                                    tint = SophisticatedTextMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                IconButton(
-                                    onClick = {
-                                        pendingImagePaths.forEach { ImageStorageHelper.deleteImageIfOwned(context, it) }
-                                        pendingImagePaths = emptyList()
-                                        isEntryBoxVisible = false
-                                    },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Close input box",
-                                        tint = SophisticatedTextMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
                             }
                         }
 
@@ -584,12 +600,6 @@ fun BookDetailsScreen(
                                 )
                             }
                         }
-
-                        MarkdownToolbar(
-                            currentText = newEntryText,
-                            onTextChange = { newEntryText = it },
-                            modifier = Modifier.fillMaxWidth()
-                        )
 
                         if (pendingImagePaths.isNotEmpty()) {
                             Row(
@@ -640,30 +650,131 @@ fun BookDetailsScreen(
                             }
                         }
 
+                        if (pendingPdfPaths.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                pendingPdfPaths.forEach { path ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { PdfStorageHelper.openPdf(context, path) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SophisticatedBackground,
+                                        border = BorderStroke(1.dp, SophisticatedTerracotta.copy(alpha = 0.45f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.PictureAsPdf,
+                                                contentDescription = null,
+                                                tint = SophisticatedTerracotta,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = PdfStorageHelper.getDisplayName(path),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = SophisticatedTextPrimary,
+                                                    fontWeight = FontWeight.Medium
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.width(120.dp)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                                    .clickable {
+                                                        pendingPdfPaths = pendingPdfPaths - path
+                                                        PdfStorageHelper.deletePdfIfOwned(context, path)
+                                                    },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Remove PDF",
+                                                    tint = SophisticatedTextPrimary,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            IconButton(
-                                onClick = {
-                                    noteImagePickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            Box {
+                                IconButton(
+                                    onClick = { showAttachMenu = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(SophisticatedBackground)
+                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                                        .testTag("btn_attach_note_file")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AttachFile,
+                                        contentDescription = "Add attachment",
+                                        tint = SophisticatedGold,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(SophisticatedBackground)
-                                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
-                                    .testTag("btn_attach_note_image")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AddPhotoAlternate,
-                                    contentDescription = "Attach image to note",
-                                    tint = SophisticatedGold,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                }
+
+                                DropdownMenu(
+                                    expanded = showAttachMenu,
+                                    onDismissRequest = { showAttachMenu = false },
+                                    containerColor = SophisticatedSurface,
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Image", color = SophisticatedTextPrimary) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AddPhotoAlternate,
+                                                contentDescription = null,
+                                                tint = SophisticatedGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            noteImagePickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("menu_attach_image")
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("PDF File", color = SophisticatedTextPrimary) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.PictureAsPdf,
+                                                contentDescription = null,
+                                                tint = SophisticatedTerracotta,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            notePdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                        },
+                                        modifier = Modifier.testTag("menu_attach_pdf")
+                                    )
+                                }
                             }
 
                             OutlinedTextField(
@@ -693,7 +804,9 @@ fun BookDetailsScreen(
                                 )
                             )
 
-                            val canSend = newEntryText.isNotBlank() || pendingImagePaths.isNotEmpty()
+                            val canSend = newEntryText.isNotBlank() ||
+                                pendingImagePaths.isNotEmpty() ||
+                                pendingPdfPaths.isNotEmpty()
                             IconButton(
                                 onClick = {
                                     if (canSend) {
@@ -701,10 +814,12 @@ fun BookDetailsScreen(
                                             bookId = currentBook.id,
                                             content = newEntryText.trim(),
                                             type = selectedEntryType,
-                                            imagePaths = pendingImagePaths
+                                            imagePaths = pendingImagePaths,
+                                            pdfPaths = pendingPdfPaths
                                         )
                                         newEntryText = ""
                                         pendingImagePaths = emptyList()
+                                        pendingPdfPaths = emptyList()
                                         isEntryBoxVisible = false
                                     }
                                 },
@@ -1479,6 +1594,67 @@ private fun LogEntryCard(
                     }
                 }
             }
+
+            if (entry.pdfPaths.isNotEmpty()) {
+                val localContext = LocalContext.current
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    entry.pdfPaths.forEach { pdfPath ->
+                        val pdfName = remember(pdfPath) { PdfStorageHelper.getDisplayName(pdfPath) }
+                        val pdfSize = remember(pdfPath) { PdfStorageHelper.getFormattedFileSize(pdfPath) }
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { PdfStorageHelper.openPdf(localContext, pdfPath) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = SophisticatedSurfaceVariant,
+                            border = BorderStroke(1.dp, SophisticatedTerracotta.copy(alpha = 0.3f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(SophisticatedTerracottaContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PictureAsPdf,
+                                        contentDescription = null,
+                                        tint = SophisticatedTerracotta,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pdfName,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SophisticatedTextPrimary,
+                                            fontSize = 13.sp
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (pdfSize.isNotBlank()) "PDF • $pdfSize • Tap to open" else "PDF • Tap to open",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = SophisticatedTextMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1532,6 +1708,9 @@ private fun buildBookExportString(
             }
             if (e.imagePaths.isNotEmpty()) {
                 sb.appendLine("[Attached images: ${e.imagePaths.size}]")
+            }
+            if (e.pdfPaths.isNotEmpty()) {
+                sb.appendLine("[Attached PDFs: ${e.pdfPaths.size}]")
             }
         }
     }

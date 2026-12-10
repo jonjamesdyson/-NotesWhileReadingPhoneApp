@@ -42,7 +42,7 @@ class NookTypeConverters {
     }
 }
 
-@Database(entities = [Book::class, LogEntry::class], version = 2, exportSchema = false)
+@Database(entities = [Book::class, LogEntry::class], version = 3, exportSchema = false)
 @TypeConverters(NookTypeConverters::class)
 abstract class NookDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao
@@ -59,6 +59,12 @@ abstract class NookDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE log_entries ADD COLUMN pdfPaths TEXT NOT NULL DEFAULT '[]'")
+            }
+        }
+
         fun getDatabase(context: Context): NookDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -66,7 +72,7 @@ abstract class NookDatabase : RoomDatabase() {
                     NookDatabase::class.java,
                     "nook_reading_log.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                 INSTANCE = instance
                 instance
