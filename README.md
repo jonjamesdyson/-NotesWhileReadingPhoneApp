@@ -2,7 +2,7 @@
 
 A personal reading tracker, note-taking journal, and digital bookshelf built for mobile reading sessions. Keep track of what you read, capture notes and reviews alongside attached PDFs and page snapshots, and back up your library locally.
 
-![Nook — Notes While Reading Showcase](assets/nook-showcase.png)
+![Nook — Notes While Reading Showcase](assets/nook-showcase.png.jpeg)
 
 ## Features
 
