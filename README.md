@@ -3,6 +3,7 @@
 A personal reading tracker, note-taking journal, and digital bookshelf built for mobile reading sessions. Keep track of what you read, capture notes and reviews alongside attached PDFs and page snapshots, and back up your library locally.
 
 ![Nook — Notes While Reading Showcase](assets/nook-showcase.png.jpeg)
+<sub>*Example image is an AI generated image showing multiple actual screenshots taken while inside the app. All features are displayed as is in the app*</sub> 
 
 ## Features
 
